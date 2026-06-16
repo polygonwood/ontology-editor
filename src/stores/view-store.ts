@@ -22,9 +22,11 @@ interface ViewState {
 	view: OntologyView
 	saved: OntologyView[]
 	layout: LayoutName
+	showBlankNodes: boolean
 	setView: (patch: Partial<OntologyView>) => void
 	resetView: () => void
 	setLayout: (l: LayoutName) => void
+	setShowBlankNodes: (v: boolean) => void
 	saveCurrent: (name: string) => void
 	loadSaved: (id: string) => void
 	deleteSaved: (id: string) => void
@@ -36,9 +38,11 @@ export const useViewStore = create<ViewState>()(
 			view: emptyView(),
 			saved: [],
 			layout: 'fcose',
+			showBlankNodes: false,
 			setView: (patch) => set((s) => ({ view: { ...s.view, ...patch } })),
 			resetView: () => set({ view: emptyView() }),
 			setLayout: (layout) => set({ layout }),
+			setShowBlankNodes: (showBlankNodes) => set({ showBlankNodes }),
 			saveCurrent: (name) => {
 				const id = `v_${name.replace(/\s+/g, '-').toLowerCase()}_${get().saved.length}`
 				set((s) => ({ saved: [...s.saved, { ...s.view, id, name }] }))

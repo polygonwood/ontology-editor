@@ -41,6 +41,20 @@ export function mergePrefixes(incoming: PrefixMap): void {
 	mutablePrefixes = { ...mutablePrefixes, ...incoming }
 }
 
+/**
+ * Expand a CURIE (`prefix:local`) to a full IRI using the live prefix map.
+ * Full IRIs (http/https/urn/…) and unknown prefixes are returned unchanged, so it's safe to
+ * run on any user-entered predicate/IRI. Prevents `rdfs:label` being stored as a bogus `<rdfs:label>`.
+ */
+export function expand(value: string): string {
+	const v = value.trim()
+	const m = v.match(/^([A-Za-z][\w.-]*):(.*)$/)
+	if (!m) return v
+	const [, prefix, local] = m
+	const ns = mutablePrefixes[prefix]
+	return ns ? ns + local : v
+}
+
 /** Shorten an IRI to `prefix:local` when a known namespace matches. */
 export function shorten(iri: string): string {
 	for (const [prefix, ns] of Object.entries(mutablePrefixes)) {
@@ -73,9 +87,21 @@ export function localName(iri: string): string {
 
 const colorCache = new Map<string, string>()
 
-/** Deterministic color for a namespace/prefix key. */
+/** Pinned colors for the common ontology meta-kinds, so they never collide via hashing. */
+const FIXED_COLORS: Record<string, string> = {
+	'http://www.w3.org/2002/07/owl#Class': '#6aa9ff', // blue
+	'http://www.w3.org/2000/01/rdf-schema#Class': '#6aa9ff',
+	'http://www.w3.org/2002/07/owl#ObjectProperty': '#b388ff', // purple
+	'http://www.w3.org/2002/07/owl#DatatypeProperty': '#58d68d', // green
+	'http://www.w3.org/2002/07/owl#AnnotationProperty': '#ffd166', // amber
+	'http://www.w3.org/1999/02/22-rdf-syntax-ns#Property': '#b388ff',
+	'http://www.w3.org/2002/07/owl#Ontology': '#8b93a7', // gray
+}
+
+/** Deterministic color for a type/namespace key — pinned for OWL kinds, hashed otherwise. */
 export function colorFor(key: string): string {
 	if (!key) return '#8b93a7'
+	if (FIXED_COLORS[key]) return FIXED_COLORS[key]
 	const cached = colorCache.get(key)
 	if (cached) return cached
 	let hash = 0

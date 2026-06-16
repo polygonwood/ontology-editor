@@ -2,16 +2,27 @@ import { Check, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { useUpdate } from '@/lib/api/hooks'
-import { shorten } from '@/lib/rdf/prefixes'
+import { expand, shorten } from '@/lib/rdf/prefixes'
 import { buildDeleteLiteral, buildInsertLiteral, buildReplaceLiteral } from '@/lib/sparql/builders'
 import type { EntityField } from '@/types/ontology'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+import { Textarea } from '../ui/textarea'
+
+/** Predicates whose values are prose and deserve a multiline editor. */
+const LONG_TEXT_PREDS = new Set([
+	'http://www.w3.org/2000/01/rdf-schema#comment',
+	'http://www.w3.org/2004/02/skos/core#definition',
+	'http://www.w3.org/2004/02/skos/core#note',
+	'http://purl.org/dc/terms/description',
+	'http://purl.org/dc/elements/1.1/description',
+])
 
 function PropertyRow({ iri, field }: { iri: string; field: EntityField }) {
 	const update = useUpdate()
 	const [value, setValue] = useState(field.value)
 	const dirty = value !== field.value
+	const multiline = LONG_TEXT_PREDS.has(field.predicate) || field.value.length > 80
 
 	const save = async () => {
 		try {
@@ -42,8 +53,12 @@ function PropertyRow({ iri, field }: { iri: string; field: EntityField }) {
 				{field.predicateLabel}
 				{field.lang ? ` @${field.lang}` : ''}
 			</span>
-			<div className="flex gap-1">
-				<Input value={value} onChange={(e) => setValue(e.target.value)} />
+			<div className="flex items-start gap-1">
+				{multiline ? (
+					<Textarea rows={4} value={value} onChange={(e) => setValue(e.target.value)} />
+				) : (
+					<Input value={value} onChange={(e) => setValue(e.target.value)} />
+				)}
 				<Button
 					variant="outline"
 					size="icon"
@@ -74,7 +89,7 @@ function AddProperty({ iri }: { iri: string }) {
 
 	const add = async () => {
 		try {
-			await update.mutateAsync(buildInsertLiteral(iri, predicate.trim(), value))
+			await update.mutateAsync(buildInsertLiteral(iri, expand(predicate), value))
 			toast.success('Property added')
 			setPredicate('')
 			setValue('')
@@ -86,7 +101,7 @@ function AddProperty({ iri }: { iri: string }) {
 	return (
 		<div className="flex gap-1">
 			<Input
-				placeholder="predicate IRI"
+				placeholder="predicate (IRI or prefix:name)"
 				value={predicate}
 				onChange={(e) => setPredicate(e.target.value)}
 			/>

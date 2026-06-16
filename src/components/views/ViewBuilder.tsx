@@ -88,6 +88,8 @@ export function ViewBuilder() {
 		resetView,
 		layout,
 		setLayout,
+		showBlankNodes,
+		setShowBlankNodes,
 		saved,
 		saveCurrent,
 		loadSaved,
@@ -141,6 +143,14 @@ export function ViewBuilder() {
 			<label className="flex items-center gap-1.5 text-xs text-[var(--color-muted)]">
 				<input type="checkbox" checked={focus} onChange={(e) => setFocus(e.target.checked)} />
 				Focus: show only the selected node + its neighbors
+			</label>
+			<label className="flex items-center gap-1.5 text-xs text-[var(--color-muted)]">
+				<input
+					type="checkbox"
+					checked={showBlankNodes}
+					onChange={(e) => setShowBlankNodes(e.target.checked)}
+				/>
+				Show blank nodes (union/intersection lists are always collapsed)
 			</label>
 			{focus && !selected && (
 				<p className="text-[11px] text-[var(--color-warning)]">

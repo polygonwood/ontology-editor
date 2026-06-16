@@ -107,11 +107,66 @@ export const QUERY_PREDICATES = `SELECT ?p (COUNT(*) AS ?count)
 WHERE { ?s ?p ?o }
 GROUP BY ?p ORDER BY DESC(?count) LIMIT 500`
 
-/** Distinct subject namespaces (for the prefix filter). */
+/** Distinct subject namespaces (for the prefix filter); blank-node subjects excluded. */
 export const QUERY_NAMESPACES = `SELECT DISTINCT ?ns WHERE {
   ?s ?p ?o .
+  FILTER(!isBlank(?s))
   BIND(REPLACE(STR(?s), "(#|/)[^#/]*$", "$1") AS ?ns)
 } LIMIT 500`
+
+/**
+ * Which classes use a given property, via four signals:
+ *  - 'domain'   → the property declares the class in rdfs:domain
+ *  - 'shacl'    → a SHACL NodeShape (sh:targetClass) has a property shape with sh:path = the property
+ *  - 'uses'     → a class entity itself carries the property (e.g. an annotation on a class definition)
+ *  - 'instance' → an individual of the class uses the property (meta-classes excluded)
+ * Returns nothing for non-property entities, so it's safe to run for any selection.
+ */
+export function buildPropertyUsageQuery(prop: string): string {
+	const p = iri(prop)
+	const TYPE = '<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>'
+	const SH = (t: string) => `<http://www.w3.org/ns/shacl#${t}>`
+	const CLASS_TYPES =
+		'<http://www.w3.org/2002/07/owl#Class> <http://www.w3.org/2000/01/rdf-schema#Class>'
+	// rdf:type values that are vocabulary meta-classes, not domain classes — excluded from 'instance'.
+	const META = [
+		'http://www.w3.org/2002/07/owl#Class',
+		'http://www.w3.org/2000/01/rdf-schema#Class',
+		'http://www.w3.org/2002/07/owl#ObjectProperty',
+		'http://www.w3.org/2002/07/owl#DatatypeProperty',
+		'http://www.w3.org/2002/07/owl#AnnotationProperty',
+		'http://www.w3.org/1999/02/22-rdf-syntax-ns#Property',
+	]
+		.map(iri)
+		.join(', ')
+	const UNION_PATH =
+		'(<http://www.w3.org/2002/07/owl#unionOf>|<http://www.w3.org/2002/07/owl#intersectionOf>)' +
+		'/<http://www.w3.org/1999/02/22-rdf-syntax-ns#rest>*' +
+		'/<http://www.w3.org/1999/02/22-rdf-syntax-ns#first>'
+	return `SELECT DISTINCT ?cls ?via WHERE {
+  {
+    ${p} <http://www.w3.org/2000/01/rdf-schema#domain> ?d .
+    OPTIONAL { ?d ${UNION_PATH} ?m }
+    BIND(COALESCE(?m, ?d) AS ?cls)
+    FILTER(!isBlank(?cls))
+    BIND("domain" AS ?via)
+  } UNION {
+    GRAPH ?g {
+      ?ns ${SH('property')} ?ps ; ${SH('targetClass')} ?cls .
+      ?ps ${SH('path')} ${p} .
+    }
+    BIND("shacl" AS ?via)
+  } UNION {
+    ?cls ${p} ?o ; ${TYPE} ?cm .
+    VALUES ?cm { ${CLASS_TYPES} }
+    BIND("uses" AS ?via)
+  } UNION {
+    ?i ${p} ?o2 ; ${TYPE} ?cls .
+    FILTER(?cls NOT IN (${META}))
+    BIND("instance" AS ?via)
+  }
+} LIMIT 500`
+}
 
 /**
  * All triples for an entity: outgoing (?dir="out") and incoming (?dir="in"),
@@ -119,15 +174,28 @@ export const QUERY_NAMESPACES = `SELECT DISTINCT ?ns WHERE {
  */
 export function buildEntityQuery(entity: string): string {
 	const e = iri(entity)
-	return `SELECT ?dir ?p ?o ?plabel WHERE {
+	const LABEL = '<http://www.w3.org/2000/01/rdf-schema#label>'
+	const UNION =
+		'(<http://www.w3.org/2002/07/owl#unionOf>|<http://www.w3.org/2002/07/owl#intersectionOf>)' +
+		'/<http://www.w3.org/1999/02/22-rdf-syntax-ns#rest>*' +
+		'/<http://www.w3.org/1999/02/22-rdf-syntax-ns#first>'
+	// Outgoing: expand owl:unionOf/intersectionOf blank-node objects to their members (?derived=true),
+	// and drop any bare blank-node objects so the editor never shows opaque "_:b0" rows.
+	return `SELECT ?dir ?p ?o ?plabel ?derived WHERE {
   {
     BIND("out" AS ?dir)
-    ${e} ?p ?o .
-    OPTIONAL { ?p <http://www.w3.org/2000/01/rdf-schema#label> ?plabel }
+    ${e} ?p ?oRaw .
+    OPTIONAL { ?oRaw ${UNION} ?m }
+    BIND(COALESCE(?m, ?oRaw) AS ?o)
+    BIND(BOUND(?m) AS ?derived)
+    FILTER(!isBlank(?o))
+    OPTIONAL { ?p ${LABEL} ?plabel }
   } UNION {
     BIND("in" AS ?dir)
     ?o ?p ${e} .
-    OPTIONAL { ?p <http://www.w3.org/2000/01/rdf-schema#label> ?plabel }
+    BIND(false AS ?derived)
+    FILTER(!isBlank(?o))
+    OPTIONAL { ?p ${LABEL} ?plabel }
   }
 } LIMIT 2000`
 }

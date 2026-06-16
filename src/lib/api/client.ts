@@ -55,7 +55,11 @@ export interface SettingsUpdate {
 
 export const api = {
 	health: () =>
-		get<{ ok: boolean; fuseki: { configured: boolean }; chat: { configured: boolean } }>('/health'),
+		get<{
+			ok: boolean
+			fuseki: { url: string; dataset: string; graph: string; configured: boolean }
+			chat: { configured: boolean; model: string }
+		}>('/health'),
 	select: (query: string) => post<SparqlSelectResult>('/sparql/select', { query }),
 	construct: (query: string) => post<{ ntriples: string }>('/sparql/construct', { query }),
 	update: (update: string) => post<{ ok: true }>('/sparql/update', { update }),

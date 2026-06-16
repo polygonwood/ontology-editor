@@ -45,6 +45,17 @@ export const cyStylesheet: cytoscape.StylesheetStyle[] = [
 		},
 	},
 	{
+		// collapsed union/intersection members — dashed + accent-colored so they stand out as derived
+		selector: 'edge[?derived]',
+		style: {
+			'line-style': 'dashed',
+			'line-color': '#b388ff',
+			'line-opacity': 0.9,
+			'target-arrow-color': '#b388ff',
+			width: 1.5,
+		},
+	},
+	{
 		selector: 'edge:selected',
 		style: { 'line-color': '#6aa9ff', 'target-arrow-color': '#6aa9ff', width: 2 },
 	},

@@ -1,7 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { parseNTriples } from '@/lib/rdf/parse'
 import { localName, mergePrefixes, shorten } from '@/lib/rdf/prefixes'
-import { buildEntityQuery, buildViewConstruct } from '@/lib/sparql/builders'
+import {
+	buildEntityQuery,
+	buildPropertyUsageQuery,
+	buildViewConstruct,
+} from '@/lib/sparql/builders'
 import type {
 	EntityDetail,
 	EntityField,
@@ -63,6 +67,7 @@ function mapEntity(iri: string, res: SparqlSelectResult): EntityDetail {
 			predicateLabel: b.plabel?.value ?? shorten(p),
 			value: o.value,
 			isLiteral: o.type === 'literal' || o.type === 'typed-literal',
+			derived: b.derived?.value === 'true',
 			datatype: o.datatype,
 			lang: o['xml:lang'],
 		}
@@ -89,6 +94,34 @@ export function useEntity(iri: string | null) {
 		queryFn: async (): Promise<EntityDetail> => {
 			const res = await api.select(buildEntityQuery(iri as string))
 			return mapEntity(iri as string, res)
+		},
+	})
+}
+
+export interface ClassUsage {
+	cls: string
+	via: ('domain' | 'shacl' | 'uses' | 'instance')[]
+}
+
+/** Classes that use the selected property (empty for non-property entities). */
+export function usePropertyUsage(iri: string | null) {
+	return useQuery({
+		queryKey: ['usage', iri ?? ''],
+		enabled: Boolean(iri),
+		queryFn: async (): Promise<ClassUsage[]> => {
+			const res = await api.select(buildPropertyUsageQuery(iri as string))
+			const byClass = new Map<string, Set<string>>()
+			for (const b of res.results.bindings) {
+				const cls = b.cls?.value
+				const via = b.via?.value
+				if (!cls || !via) continue
+				if (!byClass.has(cls)) byClass.set(cls, new Set())
+				byClass.get(cls)?.add(via)
+			}
+			return [...byClass.entries()].map(([cls, vias]) => ({
+				cls,
+				via: [...vias] as ClassUsage['via'],
+			}))
 		},
 	})
 }
@@ -132,6 +165,7 @@ export function useUpdate() {
 			qc.invalidateQueries({ queryKey: ['view'] })
 			qc.invalidateQueries({ queryKey: ['entity'] })
 			qc.invalidateQueries({ queryKey: ['validation'] })
+			qc.invalidateQueries({ queryKey: ['usage'] })
 			qc.invalidateQueries({ queryKey: qk.datasets })
 		},
 	})

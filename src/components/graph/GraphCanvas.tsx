@@ -14,13 +14,17 @@ registerCytoscape()
 export function GraphCanvas() {
 	const view = useViewStore((s) => s.view)
 	const layout = useViewStore((s) => s.layout)
+	const showBlankNodes = useViewStore((s) => s.showBlankNodes)
 	const select = useSelectionStore((s) => s.select)
 	const selected = useSelectionStore((s) => s.selected)
 	const focus = useSelectionStore((s) => s.focus)
 	const cyRef = useRef<cytoscape.Core | null>(null)
 
 	const { data: triples, isFetching, error } = useViewGraph(view)
-	const allElements = useMemo(() => (triples ? buildElements(triples) : []), [triples])
+	const allElements = useMemo(
+		() => (triples ? buildElements(triples, { showBlankNodes }) : []),
+		[triples, showBlankNodes],
+	)
 
 	// Focus (ego) view: when enabled and a node is selected, keep only that node, its 1-hop
 	// neighbours, and the edges between them. Computed in-memory from the loaded subgraph.
@@ -38,6 +42,16 @@ export function GraphCanvas() {
 		return [...keptNodes, ...keptEdges]
 	}, [allElements, focus, selected])
 
+	// Legend: distinct node kinds (rdf:type) → color, from the currently displayed nodes.
+	const legend = useMemo(() => {
+		const m = new Map<string, string>()
+		for (const el of elements) {
+			const label = el.data.typeLabel as string | undefined
+			if (!el.data.source && label) m.set(label, el.data.color as string)
+		}
+		return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+	}, [elements])
+
 	// Re-run layout when the displayed elements change.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: layout re-run keyed on elements + layout
 	useEffect(() => {
@@ -46,12 +60,21 @@ export function GraphCanvas() {
 		cy.layout(layoutOptions(layout)).run()
 	}, [elements, layout])
 
-	// Reflect external selection onto the graph.
+	// Reflect external selection onto the graph, and reveal the node if it's off-screen
+	// (e.g. selected from the editor's relation/usage links) without jumping for visible clicks.
 	useEffect(() => {
 		const cy = cyRef.current
 		if (!cy) return
 		cy.$(':selected').unselect()
-		if (selected) cy.getElementById(selected).select()
+		if (!selected) return
+		const node = cy.getElementById(selected)
+		if (node.empty()) return
+		node.select()
+		const rp = node.renderedPosition()
+		const margin = 24
+		const offscreen =
+			rp.x < margin || rp.y < margin || rp.x > cy.width() - margin || rp.y > cy.height() - margin
+		if (offscreen) cy.animate({ center: { eles: node } }, { duration: 300 })
 	}, [selected])
 
 	const onCy = (cy: cytoscape.Core) => {
@@ -92,6 +115,16 @@ export function GraphCanvas() {
 					style={{ width: '100%', height: '100%' }}
 					wheelSensitivity={1}
 				/>
+			)}
+			{legend.length > 0 && (
+				<div className="absolute bottom-3 left-3 z-10 flex max-w-[60%] flex-wrap gap-x-3 gap-y-1 rounded-md bg-[var(--color-surface-2)]/90 px-2 py-1.5 text-[11px]">
+					{legend.map(([label, color]) => (
+						<span key={label} className="flex items-center gap-1 text-[var(--color-muted)]">
+							<span className="size-2.5 rounded-full" style={{ backgroundColor: color }} />
+							{label}
+						</span>
+					))}
+				</div>
 			)}
 		</div>
 	)

@@ -22,6 +22,8 @@ export interface GraphTriple {
 	object: string
 	/** true when object is a literal (rendered as a property, not an edge). */
 	objectIsLiteral: boolean
+	subjectBlank: boolean
+	objectBlank: boolean
 	datatype?: string
 	lang?: string
 }
@@ -38,6 +40,8 @@ export interface EntityField {
 	predicateLabel: string
 	value: string
 	isLiteral: boolean
+	/** true when synthesized by expanding a union/intersection list — not a directly stored triple. */
+	derived?: boolean
 	datatype?: string
 	lang?: string
 }

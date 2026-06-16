@@ -16,6 +16,8 @@ function quadToTriple(q: Quad): GraphTriple {
 		predicate: q.predicate.value,
 		object: o.value,
 		objectIsLiteral: isLiteral,
+		subjectBlank: q.subject.termType === 'BlankNode',
+		objectBlank: o.termType === 'BlankNode',
 		datatype: isLiteral && 'datatype' in o ? o.datatype?.value : undefined,
 		lang: isLiteral && 'language' in o && o.language ? o.language : undefined,
 	}

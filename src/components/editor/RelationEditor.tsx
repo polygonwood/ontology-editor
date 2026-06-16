@@ -2,7 +2,7 @@ import { ArrowRight, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { useUpdate } from '@/lib/api/hooks'
-import { localName, shorten } from '@/lib/rdf/prefixes'
+import { expand, localName, shorten } from '@/lib/rdf/prefixes'
 import { buildDeleteRelation, buildInsertRelation } from '@/lib/sparql/builders'
 import { useSelectionStore } from '@/stores/selection-store'
 import type { EntityField } from '@/types/ontology'
@@ -34,14 +34,23 @@ function RelationRow({ iri, field }: { iri: string; field: EntityField }) {
 			>
 				{localName(field.value)}
 			</button>
-			<button
-				type="button"
-				onClick={remove}
-				disabled={update.isPending}
-				className="text-[var(--color-muted)] hover:text-[var(--color-danger)]"
-			>
-				<Trash2 className="size-3.5" />
-			</button>
+			{field.derived ? (
+				<span
+					className="shrink-0 text-[10px] text-[var(--color-muted)]"
+					title="Member of a union/intersection list — edit the list definition to change it"
+				>
+					∪
+				</span>
+			) : (
+				<button
+					type="button"
+					onClick={remove}
+					disabled={update.isPending}
+					className="text-[var(--color-muted)] hover:text-[var(--color-danger)]"
+				>
+					<Trash2 className="size-3.5" />
+				</button>
+			)}
 		</div>
 	)
 }
@@ -52,7 +61,7 @@ function AddRelation({ iri }: { iri: string }) {
 	const [target, setTarget] = useState('')
 	const add = async () => {
 		try {
-			await update.mutateAsync(buildInsertRelation(iri, predicate.trim(), target.trim()))
+			await update.mutateAsync(buildInsertRelation(iri, expand(predicate), expand(target)))
 			toast.success('Relation added')
 			setPredicate('')
 			setTarget('')
@@ -63,11 +72,15 @@ function AddRelation({ iri }: { iri: string }) {
 	return (
 		<div className="flex gap-1">
 			<Input
-				placeholder="predicate IRI"
+				placeholder="predicate (IRI or prefix:name)"
 				value={predicate}
 				onChange={(e) => setPredicate(e.target.value)}
 			/>
-			<Input placeholder="target IRI" value={target} onChange={(e) => setTarget(e.target.value)} />
+			<Input
+				placeholder="target (IRI or prefix:name)"
+				value={target}
+				onChange={(e) => setTarget(e.target.value)}
+			/>
 			<Button
 				variant="outline"
 				size="icon"
