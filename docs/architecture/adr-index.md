@@ -1,0 +1,11 @@
+# Ontology Web — ADR Index
+
+| ADR | Title | Status |
+|-----|-------|--------|
+| ADR-001 | Vite SPA + thin Hono BFF | Accepted |
+| ADR-002 | Reuse Fuseki, dedicated `ontology_web` dataset | Accepted |
+| ADR-003 | Cytoscape.js for graph rendering | Accepted |
+| ADR-004 | Live SPARQL UPDATE write model | Accepted |
+| ADR-005 | Anthropic Claude direct via Vercel AI SDK | Accepted |
+| ADR-006 | N3.js + rdf-validate-shacl for parsing/validation | Accepted |
+| ADR-007 | Named graph per ontology module/upload | Accepted |

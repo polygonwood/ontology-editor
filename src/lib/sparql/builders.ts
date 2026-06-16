@@ -1,0 +1,197 @@
+import type { OntologyView } from '@/types/ontology'
+
+/** Wrap an IRI as `<iri>`, rejecting characters that would break out of the literal. */
+export function iri(value: string): string {
+	if (/[\s<>"{}|\\^`]/.test(value)) throw new Error(`Unsafe IRI: ${value}`)
+	return `<${value}>`
+}
+
+/** Escape a string literal per SPARQL/Turtle rules. */
+export function str(value: string): string {
+	const escaped = value
+		.replace(/\\/g, '\\\\')
+		.replace(/"/g, '\\"')
+		.replace(/\n/g, '\\n')
+		.replace(/\r/g, '\\r')
+		.replace(/\t/g, '\\t')
+	return `"${escaped}"`
+}
+
+/** Render a typed/lang literal for INSERT. */
+export function literal(value: string, datatype?: string, lang?: string): string {
+	if (lang) return `${str(value)}@${lang}`
+	if (datatype && datatype !== 'http://www.w3.org/2001/XMLSchema#string') {
+		return `${str(value)}^^${iri(datatype)}`
+	}
+	return str(value)
+}
+
+const RDF_TYPE = '<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>'
+const LABEL_PREDS = [
+	'http://www.w3.org/2000/01/rdf-schema#label',
+	'http://www.w3.org/2004/02/skos/core#prefLabel',
+]
+
+/**
+ * Compile an OntologyView filter into a CONSTRUCT that returns the matching subgraph.
+ * Filters are ANDed. An empty view returns everything (up to limit).
+ */
+export function buildViewConstruct(view: OntologyView): string {
+	const where: string[] = ['?s ?p ?o .']
+	const filters: string[] = []
+
+	if (view.classes.length) {
+		const values = view.classes.map(iri).join(', ')
+		where.push(`?s ${RDF_TYPE} ?__cls .`)
+		filters.push(`?__cls IN (${values})`)
+	}
+	if (view.properties.length) {
+		// subject must use at least one of these predicates
+		const union = view.properties.map((p) => `{ ?s ${iri(p)} ?__pv }`).join(' UNION ')
+		where.push(union)
+	}
+	const relations = view.relations ?? []
+	const mode = view.relationMode ?? 'has'
+	const relValues = relations.map(iri).join(', ')
+	// 'has' and 'hasNot' constrain which SUBJECTS are selected.
+	if (relations.length && mode === 'has') {
+		filters.push(`?p IN (${relValues})`)
+	}
+	if (relations.length && mode === 'hasNot') {
+		where.push(`FILTER NOT EXISTS { ?s ?__np ?__no . FILTER(?__np IN (${relValues})) }`)
+	}
+
+	if (view.prefixes.length) {
+		const clause = view.prefixes.map((ns) => `STRSTARTS(STR(?s), ${str(ns)})`).join(' || ')
+		filters.push(`(${clause})`)
+	}
+	if (view.text.trim()) {
+		const needle = view.text.trim().toLowerCase()
+		const labelUnion = LABEL_PREDS.map((p) => `{ ?s ${iri(p)} ?__lbl }`).join(' UNION ')
+		where.push(labelUnion)
+		filters.push(`CONTAINS(LCASE(STR(?__lbl)), ${str(needle)})`)
+	}
+
+	const filterClause = filters.length ? `FILTER (${filters.join(' && ')})` : ''
+	const limit = Math.max(1, Math.min(view.limit || 500, 20000))
+	const inner = `{ SELECT DISTINCT ?s WHERE { ${where.join(' ')} ${filterClause} } LIMIT ${limit} }`
+
+	// 'hard' mode draws ONLY the selected predicate edges, decorating endpoints with
+	// rdf:type + rdfs:label so nodes keep their coloring and names.
+	if (relations.length && mode === 'hard') {
+		const L = '<http://www.w3.org/2000/01/rdf-schema#label>'
+		return [
+			`CONSTRUCT { ?s ?p ?o . ?s ${RDF_TYPE} ?__st . ?s ${L} ?__sl . ?o ${RDF_TYPE} ?__ot . ?o ${L} ?__ol }`,
+			'WHERE {',
+			`  ${inner}`,
+			`  ?s ?p ?o . FILTER(?p IN (${relValues}))`,
+			`  OPTIONAL { ?s ${RDF_TYPE} ?__st } OPTIONAL { ?s ${L} ?__sl }`,
+			`  OPTIONAL { ?o ${RDF_TYPE} ?__ot } OPTIONAL { ?o ${L} ?__ol }`,
+			'}',
+		].join('\n')
+	}
+
+	return ['CONSTRUCT { ?s ?p ?o }', 'WHERE {', `  ${inner}`, '  ?s ?p ?o .', '}'].join('\n')
+}
+
+/** All classes that have at least one instance, with a label and instance count. */
+export const QUERY_CLASSES = `SELECT ?cls (SAMPLE(?l) AS ?label) (COUNT(?s) AS ?count)
+WHERE {
+  ?s a ?cls .
+  OPTIONAL { ?cls <http://www.w3.org/2000/01/rdf-schema#label> ?l }
+}
+GROUP BY ?cls ORDER BY DESC(?count) LIMIT 500`
+
+/** All predicates in use, with usage count. */
+export const QUERY_PREDICATES = `SELECT ?p (COUNT(*) AS ?count)
+WHERE { ?s ?p ?o }
+GROUP BY ?p ORDER BY DESC(?count) LIMIT 500`
+
+/** Distinct subject namespaces (for the prefix filter). */
+export const QUERY_NAMESPACES = `SELECT DISTINCT ?ns WHERE {
+  ?s ?p ?o .
+  BIND(REPLACE(STR(?s), "(#|/)[^#/]*$", "$1") AS ?ns)
+} LIMIT 500`
+
+/**
+ * All triples for an entity: outgoing (?dir="out") and incoming (?dir="in"),
+ * with an optional predicate label.
+ */
+export function buildEntityQuery(entity: string): string {
+	const e = iri(entity)
+	return `SELECT ?dir ?p ?o ?plabel WHERE {
+  {
+    BIND("out" AS ?dir)
+    ${e} ?p ?o .
+    OPTIONAL { ?p <http://www.w3.org/2000/01/rdf-schema#label> ?plabel }
+  } UNION {
+    BIND("in" AS ?dir)
+    ?o ?p ${e} .
+    OPTIONAL { ?p <http://www.w3.org/2000/01/rdf-schema#label> ?plabel }
+  }
+} LIMIT 2000`
+}
+
+// --- write builders (ADR-004; always entity-scoped, sparql-safety rule) ---
+
+/** Add a single triple. */
+export function buildInsert(subject: string, predicate: string, object: string): string {
+	return `INSERT DATA { ${iri(subject)} ${iri(predicate)} ${object} . }`
+}
+
+/** Add a literal property (datatype/lang preserved). */
+export function buildInsertLiteral(
+	subject: string,
+	predicate: string,
+	value: string,
+	datatype?: string,
+	lang?: string,
+): string {
+	return buildInsert(subject, predicate, literal(value, datatype, lang))
+}
+
+/** Add a relation to an IRI object. */
+export function buildInsertRelation(subject: string, predicate: string, object: string): string {
+	return buildInsert(subject, predicate, iri(object))
+}
+
+/** Remove one exact triple (literal value). */
+export function buildDeleteLiteral(
+	subject: string,
+	predicate: string,
+	value: string,
+	datatype?: string,
+	lang?: string,
+): string {
+	return `DELETE DATA { ${iri(subject)} ${iri(predicate)} ${literal(value, datatype, lang)} . }`
+}
+
+/** Remove one exact relation triple. */
+export function buildDeleteRelation(subject: string, predicate: string, object: string): string {
+	return `DELETE DATA { ${iri(subject)} ${iri(predicate)} ${iri(object)} . }`
+}
+
+/** Replace a literal value for (subject, predicate): delete the old, insert the new. */
+export function buildReplaceLiteral(
+	subject: string,
+	predicate: string,
+	oldValue: string,
+	newValue: string,
+	datatype?: string,
+	lang?: string,
+): string {
+	const s = iri(subject)
+	const p = iri(predicate)
+	return `DELETE { ${s} ${p} ${literal(oldValue, datatype, lang)} }
+INSERT { ${s} ${p} ${literal(newValue, datatype, lang)} }
+WHERE  { ${s} ${p} ${literal(oldValue, datatype, lang)} }`
+}
+
+/** Create a new entity with rdf:type and rdfs:label. */
+export function buildCreateEntity(entity: string, type: string, label: string): string {
+	const e = iri(entity)
+	return `INSERT DATA {
+  ${e} <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ${iri(type)} ;
+       <http://www.w3.org/2000/01/rdf-schema#label> ${str(label)} .
+}`
+}
