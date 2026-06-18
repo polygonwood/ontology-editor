@@ -26,7 +26,10 @@ export function GraphCanvas() {
 	const profile = useProfile()
 	const override = useModeStore((s) => s.override)
 	const mode = effectiveMode(profile.data?.mode, override)
-	const gated = !shouldAutoRender(mode, profile.data?.instanceCount ?? 0, view)
+	// Don't query until the profile is known, so a large A-Box never auto-renders before we can gate it.
+	const tooLarge =
+		!profile.isLoading && !shouldAutoRender(mode, profile.data?.instanceCount ?? 0, view)
+	const gated = profile.isLoading || tooLarge
 	const { data: triples, isFetching, error } = useViewGraph(view, !gated)
 	const allElements = useMemo(
 		() => (triples ? buildElements(triples, { showBlankNodes }) : []),
@@ -107,7 +110,12 @@ export function GraphCanvas() {
 					{(error as Error).message}
 				</div>
 			)}
-			{gated ? (
+			{profile.isLoading ? (
+				<div className="flex h-full flex-col items-center justify-center gap-2 text-[var(--color-muted)]">
+					<Loader2 className="size-5 animate-spin opacity-60" />
+					<p className="text-sm">analyzing dataset…</p>
+				</div>
+			) : tooLarge ? (
 				<div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-[var(--color-muted)]">
 					<Network className="size-8 opacity-40" />
 					<p className="text-sm">

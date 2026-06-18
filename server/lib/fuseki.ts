@@ -57,10 +57,17 @@ export async function ensureDataset(): Promise<boolean> {
 	return true
 }
 
-/** Run a SELECT/ASK query, returning SPARQL JSON results. */
-export async function sparqlSelect(query: string): Promise<SparqlSelectResult> {
+/**
+ * Run a SELECT/ASK query, returning SPARQL JSON results.
+ * `scoped` (default true) restricts reads to the configured named graph; pass `false` to query the
+ * whole dataset (e.g. to enumerate all named graphs for the picker).
+ */
+export async function sparqlSelect(
+	query: string,
+	{ scoped = true }: { scoped?: boolean } = {},
+): Promise<SparqlSelectResult> {
 	assertConfigured()
-	const res = await fetch(`${datasetEndpoint('sparql')}${readGraphParam()}`, {
+	const res = await fetch(`${datasetEndpoint('sparql')}${scoped ? readGraphParam() : ''}`, {
 		method: 'POST',
 		headers: {
 			Authorization: fusekiAuthHeader(),

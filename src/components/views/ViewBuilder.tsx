@@ -1,6 +1,6 @@
 import { RotateCcw, Save } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { useProfile, useSelect } from '@/lib/api/hooks'
+import { useDatasets, useHealth, useProfile, useSelect, useSetGraph } from '@/lib/api/hooks'
 import { shorten } from '@/lib/rdf/prefixes'
 import { QUERY_CLASSES, QUERY_NAMESPACES, QUERY_PREDICATES } from '@/lib/sparql/builders'
 import { isAboxView, useModeStore } from '@/stores/mode-store'
@@ -114,6 +114,15 @@ export function ViewBuilder() {
 	const profile = useProfile()
 	const override = useModeStore((s) => s.override)
 	const abox = isAboxView(profile.data?.mode, override)
+
+	// Named-graph switcher: list the dataset's data graphs (exclude SHACL shapes graphs).
+	const datasets = useDatasets()
+	const health = useHealth()
+	const setGraph = useSetGraph()
+	const currentGraph = health.data?.fuseki.graph ?? ''
+	const namedGraphs = (datasets.data?.graphs ?? []).filter(
+		(g) => /^(https?|urn):/.test(g.graph) && !g.graph.endsWith('-shapes'),
+	)
 	const tboxClasses = useSelect(QUERY_CLASSES, !abox)
 	const aboxCounts = new Map((profile.data?.classes ?? []).map((c) => [c.iri, c]))
 	const classOptions = abox
@@ -127,6 +136,29 @@ export function ViewBuilder() {
 
 	return (
 		<div className="flex flex-col gap-3">
+			{namedGraphs.length > 0 && (
+				<label
+					className="flex items-center gap-2 text-xs text-[var(--color-muted)]"
+					htmlFor="graph"
+				>
+					Graph
+					<select
+						id="graph"
+						value={currentGraph}
+						disabled={setGraph.isPending}
+						onChange={(e) => setGraph.mutate(e.target.value)}
+						className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-sm"
+					>
+						<option value="">default graph</option>
+						{namedGraphs.map((g) => (
+							<option key={g.graph} value={g.graph}>
+								{g.graph.split('/').slice(-2).join('/')} ({g.triples.toLocaleString()})
+							</option>
+						))}
+					</select>
+				</label>
+			)}
+
 			<Input
 				placeholder="Filter by label…"
 				value={view.text}

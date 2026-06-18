@@ -43,6 +43,15 @@ export function useProfile() {
 	return useQuery({ queryKey: ['profile'], queryFn: api.profile })
 }
 
+/** Switch the active named graph (or '' for the default graph), then refetch everything. */
+export function useSetGraph() {
+	const qc = useQueryClient()
+	return useMutation({
+		mutationFn: (graph: string) => api.saveSettings({ graph }),
+		onSuccess: () => qc.invalidateQueries(),
+	})
+}
+
 /** Fetch the subgraph for a view as parsed triples. */
 export function useViewGraph(view: OntologyView, enabled = true) {
 	return useQuery({
