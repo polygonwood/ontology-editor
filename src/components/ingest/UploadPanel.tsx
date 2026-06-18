@@ -1,4 +1,4 @@
-import { Loader2, Upload } from 'lucide-react'
+import { Download, Loader2, Upload } from 'lucide-react'
 import { type ChangeEvent, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useDatasets, useUpload } from '@/lib/api/hooks'
@@ -10,6 +10,30 @@ export function UploadPanel() {
 	const datasets = useDatasets()
 	const inputRef = useRef<HTMLInputElement>(null)
 	const [isShapes, setIsShapes] = useState(false)
+	const [exporting, setExporting] = useState(false)
+
+	const onExport = async () => {
+		setExporting(true)
+		try {
+			const res = await fetch('/api/export')
+			if (!res.ok) {
+				const err = await res.json().catch(() => ({}))
+				throw new Error((err as { error?: string }).error ?? `Export failed (${res.status})`)
+			}
+			const blob = await res.blob()
+			const url = URL.createObjectURL(blob)
+			const a = document.createElement('a')
+			a.href = url
+			a.download = `${datasets.data?.dataset ?? 'ontology'}.ttl`
+			a.click()
+			URL.revokeObjectURL(url)
+			toast.success('Exported ontology to .ttl')
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Export failed')
+		} finally {
+			setExporting(false)
+		}
+	}
 
 	const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
 		const file = e.target.files?.[0]
@@ -40,14 +64,33 @@ export function UploadPanel() {
 				className="hidden"
 				onChange={onFile}
 			/>
-			<Button onClick={() => inputRef.current?.click()} disabled={upload.isPending}>
-				{upload.isPending ? (
-					<Loader2 className="size-4 animate-spin" />
-				) : (
-					<Upload className="size-4" />
-				)}
-				Upload .ttl
-			</Button>
+			<div className="flex gap-2">
+				<Button
+					className="flex-1"
+					onClick={() => inputRef.current?.click()}
+					disabled={upload.isPending}
+				>
+					{upload.isPending ? (
+						<Loader2 className="size-4 animate-spin" />
+					) : (
+						<Upload className="size-4" />
+					)}
+					Upload .ttl
+				</Button>
+				<Button
+					variant="outline"
+					title="Export the ontology data graph as Turtle"
+					onClick={onExport}
+					disabled={exporting || !datasets.data}
+				>
+					{exporting ? (
+						<Loader2 className="size-4 animate-spin" />
+					) : (
+						<Download className="size-4" />
+					)}
+					Export
+				</Button>
+			</div>
 			<label className="flex items-center gap-1.5 text-xs text-[var(--color-muted)]">
 				<input type="checkbox" checked={isShapes} onChange={(e) => setIsShapes(e.target.checked)} />
 				Load as SHACL shapes graph

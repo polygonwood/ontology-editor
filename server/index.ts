@@ -5,6 +5,7 @@ import { getConfig } from './lib/config'
 import { env } from './lib/env'
 import { chatRoutes } from './routes/chat'
 import { datasetRoutes } from './routes/datasets'
+import { exportRoutes } from './routes/export'
 import { settingsRoutes } from './routes/settings'
 import { sparqlRoutes } from './routes/sparql'
 import { uploadRoutes } from './routes/upload'
@@ -32,6 +33,7 @@ api.get('/health', (c) => {
 api.route('/sparql', sparqlRoutes)
 api.route('/upload', uploadRoutes)
 api.route('/datasets', datasetRoutes)
+api.route('/export', exportRoutes)
 api.route('/validate', validateRoutes)
 api.route('/chat', chatRoutes)
 api.route('/settings', settingsRoutes)

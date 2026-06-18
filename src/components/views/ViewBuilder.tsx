@@ -9,7 +9,7 @@ import type { OntologyView, SparqlSelectResult } from '@/types/ontology'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 
-const LAYOUTS: LayoutName[] = ['fcose', 'dagre', 'concentric', 'grid']
+const LAYOUTS: LayoutName[] = ['fcose', 'dagre', 'elk', 'breadthfirst', 'concentric', 'grid']
 
 function values(res: SparqlSelectResult | undefined, varName: string): string[] {
 	return (
@@ -88,6 +88,8 @@ export function ViewBuilder() {
 		resetView,
 		layout,
 		setLayout,
+		spacing,
+		setSpacing,
 		showBlankNodes,
 		setShowBlankNodes,
 		saved,
@@ -139,6 +141,24 @@ export function ViewBuilder() {
 					onChange={(e) => setView({ limit: Number(e.target.value) || 1 })}
 				/>
 			</div>
+
+			<label
+				className="flex items-center gap-2 text-xs text-[var(--color-muted)]"
+				htmlFor="spacing"
+			>
+				Spacing
+				<input
+					id="spacing"
+					type="range"
+					min={0.4}
+					max={3}
+					step={0.1}
+					value={spacing}
+					onChange={(e) => setSpacing(Number(e.target.value))}
+					className="flex-1 accent-[var(--color-primary)]"
+				/>
+				<span className="w-8 text-right tabular-nums">{spacing.toFixed(1)}×</span>
+			</label>
 
 			<label className="flex items-center gap-1.5 text-xs text-[var(--color-muted)]">
 				<input type="checkbox" checked={focus} onChange={(e) => setFocus(e.target.checked)} />

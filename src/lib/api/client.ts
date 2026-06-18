@@ -42,7 +42,7 @@ export interface FusekiSettings {
 export interface SettingsResponse {
 	config: FusekiSettings
 	defaults?: FusekiSettings
-	status: { ok: boolean; triples?: number; error?: string }
+	status: { ok: boolean; triples?: number; error?: string; created?: boolean }
 }
 export interface SettingsUpdate {
 	url?: string

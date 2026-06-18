@@ -20,6 +20,43 @@ function assertConfigured() {
 	}
 }
 
+/** Fuseki admin endpoint (server-level, not dataset-scoped). */
+function adminUrl(path: string): string {
+	return `${getConfig().url.replace(/\/$/, '')}/$/${path}`
+}
+
+/** True if the configured dataset already exists on the server. */
+export async function datasetExists(): Promise<boolean> {
+	assertConfigured()
+	const res = await fetch(adminUrl('datasets'), { headers: { Authorization: fusekiAuthHeader() } })
+	if (!res.ok) throw new FusekiError(`Listing datasets failed: ${await res.text()}`, res.status)
+	const body = (await res.json()) as { datasets?: { 'ds.name'?: string }[] }
+	const ds = getConfig().dataset
+	const names = (body.datasets ?? []).map((d) => d['ds.name'])
+	return names.includes(`/${ds}`) || names.includes(ds)
+}
+
+/** Create the configured dataset as TDB2 (requires admin privileges on the server). */
+export async function createDataset(): Promise<void> {
+	assertConfigured()
+	const res = await fetch(adminUrl('datasets'), {
+		method: 'POST',
+		headers: {
+			Authorization: fusekiAuthHeader(),
+			'Content-Type': 'application/x-www-form-urlencoded',
+		},
+		body: new URLSearchParams({ dbName: getConfig().dataset, dbType: 'tdb2' }),
+	})
+	if (!res.ok) throw new FusekiError(`Creating dataset failed: ${await res.text()}`, res.status)
+}
+
+/** Create the configured dataset if it doesn't exist yet. Returns whether it was created. */
+export async function ensureDataset(): Promise<boolean> {
+	if (await datasetExists()) return false
+	await createDataset()
+	return true
+}
+
 /** Run a SELECT/ASK query, returning SPARQL JSON results. */
 export async function sparqlSelect(query: string): Promise<SparqlSelectResult> {
 	assertConfigured()
@@ -86,4 +123,20 @@ export async function loadTurtle(
 		body: turtle,
 	})
 	if (!res.ok) throw new FusekiError(`Graph load failed: ${await res.text()}`, res.status)
+}
+
+/**
+ * Fetch the ontology data graph serialized as Turtle (Graph Store Protocol GET).
+ * Uses the configured named graph if set, otherwise the default graph (where the ontology lives).
+ * Shapes graphs are not included.
+ */
+export async function fetchGraphTurtle(): Promise<string> {
+	assertConfigured()
+	const graph = getConfig().graph
+	const target = graph ? `graph=${encodeURIComponent(graph)}` : 'default'
+	const res = await fetch(`${datasetEndpoint('data')}?${target}`, {
+		headers: { Authorization: fusekiAuthHeader(), Accept: 'text/turtle' },
+	})
+	if (!res.ok) throw new FusekiError(`Export failed: ${await res.text()}`, res.status)
+	return await res.text()
 }

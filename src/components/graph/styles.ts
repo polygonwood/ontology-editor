@@ -65,28 +65,58 @@ export const cyStylesheet: cytoscape.StylesheetStyle[] = [
 	},
 ]
 
-export function layoutOptions(name: LayoutName): cytoscape.LayoutOptions {
+/**
+ * Build layout options. `spacing` (≈0.4–3, default 1) scales how spread out the result is —
+ * for force layouts it controls edge length / repulsion ("the power of the force"), and for the
+ * structured layouts it scales node/rank separation.
+ */
+export function layoutOptions(name: LayoutName, spacing = 1): cytoscape.LayoutOptions {
+	const s = Math.max(0.2, spacing)
 	switch (name) {
 		case 'dagre':
 			return {
 				name: 'dagre',
 				rankDir: 'LR',
-				nodeSep: 30,
-				rankSep: 70,
+				nodeSep: 30 * s,
+				rankSep: 70 * s,
 				animate: true,
 			} as cytoscape.LayoutOptions
 		case 'concentric':
-			return { name: 'concentric', animate: true, minNodeSpacing: 30 } as cytoscape.LayoutOptions
+			return {
+				name: 'concentric',
+				animate: true,
+				minNodeSpacing: 30 * s,
+			} as cytoscape.LayoutOptions
 		case 'grid':
-			return { name: 'grid', animate: true } as cytoscape.LayoutOptions
+			return { name: 'grid', animate: true, avoidOverlapPadding: 10 * s } as cytoscape.LayoutOptions
+		case 'breadthfirst':
+			return {
+				name: 'breadthfirst',
+				directed: true,
+				animate: true,
+				spacingFactor: 1.2 * s,
+			} as cytoscape.LayoutOptions
+		case 'elk':
+			return {
+				name: 'elk',
+				animate: true,
+				elk: {
+					algorithm: 'layered',
+					'elk.direction': 'RIGHT',
+					'elk.spacing.nodeNode': 30 * s,
+					'elk.layered.spacing.nodeNodeBetweenLayers': 70 * s,
+				},
+			} as unknown as cytoscape.LayoutOptions
 		default:
 			return {
 				name: 'fcose',
 				quality: 'default',
 				animate: true,
 				randomize: true,
-				nodeSeparation: 90,
-				idealEdgeLength: 90,
+				// scale spacing + repulsion together so the slider behaves like "force strength"
+				nodeSeparation: 90 * s,
+				idealEdgeLength: 90 * s,
+				nodeRepulsion: 4500 * s,
 			} as cytoscape.LayoutOptions
 	}
 }

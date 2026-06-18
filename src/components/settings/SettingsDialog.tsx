@@ -49,8 +49,12 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 			apply(res)
 			// Connection target changed — refetch everything.
 			await qc.invalidateQueries()
-			if (res.status.ok) toast.success(`${msg} — connected (${res.status.triples} triples)`)
-			else toast.error(`${msg}, but connection failed: ${res.status.error}`)
+			if (res.status.ok) {
+				const prefix = res.status.created ? `${msg} — created dataset` : msg
+				toast.success(`${prefix} — connected (${res.status.triples} triples)`)
+			} else {
+				toast.error(`${msg}, but connection failed: ${res.status.error}`)
+			}
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : 'Save failed')
 		} finally {

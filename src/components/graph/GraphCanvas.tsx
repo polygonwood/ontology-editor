@@ -14,6 +14,7 @@ registerCytoscape()
 export function GraphCanvas() {
 	const view = useViewStore((s) => s.view)
 	const layout = useViewStore((s) => s.layout)
+	const spacing = useViewStore((s) => s.spacing)
 	const showBlankNodes = useViewStore((s) => s.showBlankNodes)
 	const select = useSelectionStore((s) => s.select)
 	const selected = useSelectionStore((s) => s.selected)
@@ -52,13 +53,13 @@ export function GraphCanvas() {
 		return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
 	}, [elements])
 
-	// Re-run layout when the displayed elements change.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: layout re-run keyed on elements + layout
+	// Re-run layout when the displayed elements, layout, or spacing change.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: layout re-run keyed on elements + layout + spacing
 	useEffect(() => {
 		const cy = cyRef.current
 		if (!cy || elements.length === 0) return
-		cy.layout(layoutOptions(layout)).run()
-	}, [elements, layout])
+		cy.layout(layoutOptions(layout, spacing)).run()
+	}, [elements, layout, spacing])
 
 	// Reflect external selection onto the graph, and reveal the node if it's off-screen
 	// (e.g. selected from the editor's relation/usage links) without jumping for visible clicks.
@@ -110,7 +111,7 @@ export function GraphCanvas() {
 				<CytoscapeComponent
 					elements={elements}
 					stylesheet={cyStylesheet}
-					layout={layoutOptions(layout)}
+					layout={layoutOptions(layout, spacing)}
 					cy={onCy}
 					style={{ width: '100%', height: '100%' }}
 					wheelSensitivity={1}
