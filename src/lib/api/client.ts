@@ -1,3 +1,4 @@
+import type { DatasetProfile } from '@/lib/rdf/profile'
 import type { ShaclResult, SparqlSelectResult } from '@/types/ontology'
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -77,6 +78,7 @@ export const api = {
 		),
 	validate: (focusNode?: string) =>
 		post<{ results: ShaclResult[]; hasShapes: boolean }>('/validate', { focusNode }),
+	profile: () => get<DatasetProfile>('/profile'),
 	getSettings: () => get<SettingsResponse>('/settings'),
 	saveSettings: (body: SettingsUpdate) => put<SettingsResponse>('/settings', body),
 }

@@ -9,3 +9,4 @@
 | ADR-005 | Anthropic Claude direct via Vercel AI SDK | Accepted |
 | ADR-006 | N3.js + rdf-validate-shacl for parsing/validation | Accepted |
 | ADR-007 | Named graph per ontology module/upload | Accepted |
+| ADR-008 | Auto-detected T-Box/A-Box content modes | Accepted |

@@ -1,8 +1,9 @@
 import { RotateCcw, Save } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import { useSelect } from '@/lib/api/hooks'
+import { useProfile, useSelect } from '@/lib/api/hooks'
 import { shorten } from '@/lib/rdf/prefixes'
 import { QUERY_CLASSES, QUERY_NAMESPACES, QUERY_PREDICATES } from '@/lib/sparql/builders'
+import { isAboxView, useModeStore } from '@/stores/mode-store'
 import { useSelectionStore } from '@/stores/selection-store'
 import { type LayoutName, useViewStore } from '@/stores/view-store'
 import type { OntologyView, SparqlSelectResult } from '@/types/ontology'
@@ -50,12 +51,14 @@ function FilterGroup({
 	selected,
 	onChange,
 	headerExtra,
+	optionLabel = shorten,
 }: {
 	title: string
 	options: string[]
 	selected: string[]
 	onChange: (next: string[]) => void
 	headerExtra?: ReactNode
+	optionLabel?: (iri: string) => string
 }) {
 	const toggle = (v: string) =>
 		onChange(selected.includes(v) ? selected.filter((x) => x !== v) : [...selected, v])
@@ -67,10 +70,10 @@ function FilterGroup({
 				{headerExtra}
 			</div>
 			<div className="flex flex-wrap gap-1">
-				{options.slice(0, 40).map((o) => (
+				{options.slice(0, 60).map((o) => (
 					<ChipToggle
 						key={o}
-						label={shorten(o)}
+						label={optionLabel(o)}
 						title={o}
 						active={selected.includes(o)}
 						onToggle={() => toggle(o)}
@@ -102,9 +105,25 @@ export function ViewBuilder() {
 	const setFocus = useSelectionStore((s) => s.setFocus)
 	const selected = useSelectionStore((s) => s.selected)
 
-	const classes = useSelect(QUERY_CLASSES)
 	const predicates = useSelect(QUERY_PREDICATES)
 	const namespaces = useSelect(QUERY_NAMESPACES)
+
+	// Class filter source depends on content type: in an A-Box view, classes are the domain classes
+	// with instance counts (filtering selects *instances of* the class); in a T-Box view they are
+	// the class definitions.
+	const profile = useProfile()
+	const override = useModeStore((s) => s.override)
+	const abox = isAboxView(profile.data?.mode, override)
+	const tboxClasses = useSelect(QUERY_CLASSES, !abox)
+	const aboxCounts = new Map((profile.data?.classes ?? []).map((c) => [c.iri, c]))
+	const classOptions = abox
+		? (profile.data?.classes ?? []).map((c) => c.iri)
+		: values(tboxClasses.data, 'cls')
+	const classLabel = (iri: string) => {
+		if (!abox) return shorten(iri)
+		const c = aboxCounts.get(iri)
+		return `${c?.label ?? shorten(iri)} (${c?.instances ?? 0})`
+	}
 
 	return (
 		<div className="flex flex-col gap-3">
@@ -179,10 +198,11 @@ export function ViewBuilder() {
 			)}
 
 			<FilterGroup
-				title="Classes"
-				options={values(classes.data, 'cls')}
+				title={abox ? 'Classes (instances of)' : 'Classes'}
+				options={classOptions}
 				selected={view.classes}
 				onChange={(classes) => setView({ classes })}
+				optionLabel={classLabel}
 			/>
 			<FilterGroup
 				title="Relations (predicates)"

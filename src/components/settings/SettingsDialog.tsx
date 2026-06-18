@@ -3,6 +3,8 @@ import { CheckCircle2, Loader2, RotateCcw, X, XCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { api, type SettingsResponse, type SettingsUpdate } from '@/lib/api/client'
+import { useProfile } from '@/lib/api/hooks'
+import { type ModeOverride, useModeStore } from '@/stores/mode-store'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 
@@ -18,6 +20,9 @@ const EMPTY: FormState = { url: '', dataset: '', user: '', password: '', graph: 
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
 	const qc = useQueryClient()
+	const profile = useProfile()
+	const override = useModeStore((s) => s.override)
+	const setOverride = useModeStore((s) => s.setOverride)
 	const [form, setForm] = useState<FormState>(EMPTY)
 	const [hasPassword, setHasPassword] = useState(false)
 	const [status, setStatus] = useState<SettingsResponse['status'] | null>(null)
@@ -131,6 +136,29 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 									: `Not reachable: ${status.error}`}
 							</div>
 						)}
+
+						<div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
+							<div className="text-xs text-[var(--color-muted)]">
+								Content type
+								{profile.data && (
+									<span className="ml-1.5 text-[var(--color-fg)]">
+										detected: <b>{profile.data.mode}</b>
+										{profile.data.mode !== 'empty' &&
+											` (${profile.data.schemaCount} schema · ${profile.data.instanceCount} instances)`}
+									</span>
+								)}
+							</div>
+							<select
+								value={override}
+								onChange={(e) => setOverride(e.target.value as ModeOverride)}
+								title="Treat the data as the model (T-Box) or the data (A-Box)"
+								className="h-7 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1 text-[11px]"
+							>
+								<option value="auto">Auto-detect</option>
+								<option value="tbox">T-Box (model)</option>
+								<option value="abox">A-Box (data)</option>
+							</select>
+						</div>
 
 						<div className="mt-1 flex items-center justify-between gap-2">
 							<Button

@@ -38,6 +38,11 @@ export function useDatasets() {
 	return useQuery({ queryKey: qk.datasets, queryFn: api.datasets })
 }
 
+/** Detected T-Box/A-Box profile of the connected dataset + classes with instance counts. */
+export function useProfile() {
+	return useQuery({ queryKey: ['profile'], queryFn: api.profile })
+}
+
 /** Fetch the subgraph for a view as parsed triples. */
 export function useViewGraph(view: OntologyView, enabled = true) {
 	return useQuery({
@@ -150,6 +155,7 @@ export function useUpload() {
 		onSuccess: (res) => {
 			mergePrefixes(res.prefixes)
 			qc.invalidateQueries({ queryKey: qk.datasets })
+			qc.invalidateQueries({ queryKey: ['profile'] })
 			qc.invalidateQueries({ queryKey: ['view'] })
 			qc.invalidateQueries({ queryKey: ['select'] })
 		},

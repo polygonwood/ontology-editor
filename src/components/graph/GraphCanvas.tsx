@@ -2,7 +2,9 @@ import type cytoscape from 'cytoscape'
 import { Loader2, Network } from 'lucide-react'
 import { useEffect, useMemo, useRef } from 'react'
 import CytoscapeComponent from 'react-cytoscapejs'
-import { useViewGraph } from '@/lib/api/hooks'
+import { useProfile, useViewGraph } from '@/lib/api/hooks'
+import { shouldAutoRender } from '@/lib/view-policy'
+import { effectiveMode, useModeStore } from '@/stores/mode-store'
 import { useSelectionStore } from '@/stores/selection-store'
 import { useViewStore } from '@/stores/view-store'
 import { buildElements } from './elements'
@@ -21,7 +23,11 @@ export function GraphCanvas() {
 	const focus = useSelectionStore((s) => s.focus)
 	const cyRef = useRef<cytoscape.Core | null>(null)
 
-	const { data: triples, isFetching, error } = useViewGraph(view)
+	const profile = useProfile()
+	const override = useModeStore((s) => s.override)
+	const mode = effectiveMode(profile.data?.mode, override)
+	const gated = !shouldAutoRender(mode, profile.data?.instanceCount ?? 0, view)
+	const { data: triples, isFetching, error } = useViewGraph(view, !gated)
 	const allElements = useMemo(
 		() => (triples ? buildElements(triples, { showBlankNodes }) : []),
 		[triples, showBlankNodes],
@@ -101,7 +107,18 @@ export function GraphCanvas() {
 					{(error as Error).message}
 				</div>
 			)}
-			{!isFetching && elements.length === 0 ? (
+			{gated ? (
+				<div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-[var(--color-muted)]">
+					<Network className="size-8 opacity-40" />
+					<p className="text-sm">
+						Large dataset ({(profile.data?.instanceCount ?? 0).toLocaleString()} instances)
+					</p>
+					<p className="text-xs">
+						Pick a class, type a label search, or choose a relation to render a slice — the whole
+						A-Box is too big to draw at once.
+					</p>
+				</div>
+			) : !isFetching && elements.length === 0 ? (
 				<div className="flex h-full flex-col items-center justify-center gap-2 text-[var(--color-muted)]">
 					<Network className="size-8 opacity-40" />
 					<p className="text-sm">No triples match this view.</p>
