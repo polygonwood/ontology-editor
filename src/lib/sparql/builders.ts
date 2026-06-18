@@ -91,7 +91,19 @@ export function buildViewConstruct(view: OntologyView): string {
 		].join('\n')
 	}
 
-	return ['CONSTRUCT { ?s ?p ?o }', 'WHERE {', `  ${inner}`, '  ?s ?p ?o .', '}'].join('\n')
+	// Also fetch the label of each object/endpoint node, so a related node renders by its
+	// rdfs:label / skos:prefLabel instead of its IRI (subjects already carry their own labels).
+	const L1 = '<http://www.w3.org/2000/01/rdf-schema#label>'
+	const L2 = '<http://www.w3.org/2004/02/skos/core#prefLabel>'
+	return [
+		`CONSTRUCT { ?s ?p ?o . ?o ${L1} ?__ol . ?o ${L2} ?__op }`,
+		'WHERE {',
+		`  ${inner}`,
+		'  ?s ?p ?o .',
+		`  OPTIONAL { ?o ${L1} ?__ol }`,
+		`  OPTIONAL { ?o ${L2} ?__op }`,
+		'}',
+	].join('\n')
 }
 
 /** All classes that have at least one instance, with a label and instance count. */
