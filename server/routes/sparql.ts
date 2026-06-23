@@ -10,10 +10,11 @@ function handleError(err: unknown): { status: number; body: { error: string } } 
 }
 
 sparqlRoutes.post('/select', async (c) => {
-	const { query } = await c.req.json<{ query: string }>()
+	const { query, scoped = true } = await c.req.json<{ query: string; scoped?: boolean }>()
 	if (!query) return c.json({ error: 'Missing query' }, 400)
 	try {
-		return c.json(await sparqlSelect(query))
+		// `scoped: false` queries the whole dataset (all graphs) — used for cross-graph label lookups.
+		return c.json(await sparqlSelect(query, { scoped }))
 	} catch (err) {
 		const { status, body } = handleError(err)
 		return c.json(body, status as never)

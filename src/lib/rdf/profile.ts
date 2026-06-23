@@ -37,7 +37,7 @@ const RDFS = 'http://www.w3.org/2000/01/rdf-schema#'
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#'
 
 /** rdf:type values that denote schema/meta, never domain instances. */
-const META_TYPES = [
+export const META_TYPES = [
 	`${OWL}Class`,
 	`${RDFS}Class`,
 	`${OWL}ObjectProperty`,

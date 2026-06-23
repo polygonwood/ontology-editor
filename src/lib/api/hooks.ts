@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { AggEdge } from '@/components/graph/elements'
 import { parseNTriples } from '@/lib/rdf/parse'
 import { localName, mergePrefixes, shorten } from '@/lib/rdf/prefixes'
 import {
+	buildAggregateQuery,
 	buildEntityQuery,
+	buildLabelLookup,
 	buildPropertyUsageQuery,
 	buildViewConstruct,
 } from '@/lib/sparql/builders'
@@ -41,6 +44,23 @@ export function useDatasets() {
 /** Detected T-Box/A-Box profile of the connected dataset + classes with instance counts. */
 export function useProfile() {
 	return useQuery({ queryKey: ['profile'], queryFn: api.profile })
+}
+
+/** Class-level aggregation edges (class→predicate→class with counts) for the overview. */
+export function useAggregate(enabled: boolean) {
+	return useQuery({
+		queryKey: ['aggregate'],
+		enabled,
+		queryFn: async (): Promise<AggEdge[]> => {
+			const res = await api.select(buildAggregateQuery())
+			return res.results.bindings.map((b) => ({
+				sourceClass: b.sc?.value ?? '',
+				predicate: b.p?.value ?? '',
+				targetClass: b.tc?.value ?? '',
+				count: Number(b.n?.value ?? 0),
+			}))
+		},
+	})
 }
 
 /** Switch the active named graph (or '' for the default graph), then refetch everything. */
@@ -148,6 +168,29 @@ export function useValidation(iri: string | null) {
 	})
 }
 
+/**
+ * Backfill labels for nodes whose rdfs:label/skos:prefLabel lives in a different graph than their
+ * edges (so a graph-scoped view still shows the human label). Queries unscoped across all graphs.
+ * Returns an IRI → label map.
+ */
+export function useNodeLabels(iris: string[]) {
+	const key = [...iris].sort().join('|')
+	return useQuery({
+		queryKey: ['node-labels', key],
+		enabled: iris.length > 0,
+		queryFn: async (): Promise<Record<string, string>> => {
+			const res = await api.select(buildLabelLookup(iris), false)
+			const m: Record<string, string> = {}
+			for (const b of res.results.bindings) {
+				const s = b.s?.value
+				const l = b.label?.value
+				if (s && l && !m[s]) m[s] = l
+			}
+			return m
+		},
+	})
+}
+
 /** Run an arbitrary SELECT (introspection queries for the view builder). */
 export function useSelect(query: string, enabled = true) {
 	return useQuery<SparqlSelectResult>({
@@ -167,6 +210,7 @@ export function useUpload() {
 			qc.invalidateQueries({ queryKey: ['profile'] })
 			qc.invalidateQueries({ queryKey: ['view'] })
 			qc.invalidateQueries({ queryKey: ['select'] })
+			qc.invalidateQueries({ queryKey: ['aggregate'] })
 		},
 	})
 }
@@ -181,6 +225,7 @@ export function useUpdate() {
 			qc.invalidateQueries({ queryKey: ['entity'] })
 			qc.invalidateQueries({ queryKey: ['validation'] })
 			qc.invalidateQueries({ queryKey: ['usage'] })
+			qc.invalidateQueries({ queryKey: ['aggregate'] })
 			qc.invalidateQueries({ queryKey: qk.datasets })
 		},
 	})

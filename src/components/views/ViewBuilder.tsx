@@ -95,6 +95,12 @@ export function ViewBuilder() {
 		setSpacing,
 		showBlankNodes,
 		setShowBlankNodes,
+		webgl,
+		setWebgl,
+		aggregate,
+		setAggregate,
+		hideSchema,
+		setHideSchema,
 		saved,
 		saveCurrent,
 		loadSaved,
@@ -222,6 +228,30 @@ export function ViewBuilder() {
 					onChange={(e) => setShowBlankNodes(e.target.checked)}
 				/>
 				Show blank nodes (union/intersection lists are always collapsed)
+			</label>
+			{!abox && (
+				<label className="flex items-center gap-1.5 text-xs text-[var(--color-muted)]">
+					<input
+						type="checkbox"
+						checked={hideSchema}
+						onChange={(e) => setHideSchema(e.target.checked)}
+					/>
+					Hide schema scaffolding (owl:Class/ObjectProperty… + rdf:type edges)
+				</label>
+			)}
+			{(profile.data?.instanceCount ?? 0) > 0 && (
+				<label className="flex items-center gap-1.5 text-xs text-[var(--color-muted)]">
+					<input
+						type="checkbox"
+						checked={aggregate}
+						onChange={(e) => setAggregate(e.target.checked)}
+					/>
+					Aggregate by class (overview: classes + relation volume)
+				</label>
+			)}
+			<label className="flex items-center gap-1.5 text-xs text-[var(--color-muted)]">
+				<input type="checkbox" checked={webgl} onChange={(e) => setWebgl(e.target.checked)} />
+				WebGL renderer (faster for large graphs · experimental)
 			</label>
 			{focus && !selected && (
 				<p className="text-[11px] text-[var(--color-warning)]">

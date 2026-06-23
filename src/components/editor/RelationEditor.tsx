@@ -1,13 +1,34 @@
 import { ArrowRight, Plus, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
-import { useUpdate } from '@/lib/api/hooks'
-import { expand, localName, shorten } from '@/lib/rdf/prefixes'
-import { buildDeleteRelation, buildInsertRelation } from '@/lib/sparql/builders'
+import { useSelect, useUpdate } from '@/lib/api/hooks'
+import {
+	expand,
+	localName,
+	namespaceOf,
+	registerNamespacePrefixes,
+	shorten,
+} from '@/lib/rdf/prefixes'
+import { buildDeleteRelation, buildInsertRelation, QUERY_CLASS_LIST } from '@/lib/sparql/builders'
 import { useSelectionStore } from '@/stores/selection-store'
 import type { EntityField } from '@/types/ontology'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
+
+/** Predicates commonly used to relate classes/properties — offered as quick suggestions. */
+const COMMON_PREDICATES = [
+	'rdfs:subClassOf',
+	'rdfs:domain',
+	'rdfs:range',
+	'rdfs:subPropertyOf',
+	'rdf:type',
+	'owl:equivalentClass',
+	'owl:equivalentProperty',
+	'owl:inverseOf',
+	'owl:disjointWith',
+	'skos:broader',
+	'skos:narrower',
+]
 
 function RelationRow({ iri, field }: { iri: string; field: EntityField }) {
 	const update = useUpdate()
@@ -59,6 +80,28 @@ function AddRelation({ iri }: { iri: string }) {
 	const update = useUpdate()
 	const [predicate, setPredicate] = useState('')
 	const [target, setTarget] = useState('')
+
+	// Existing classes in the dataset, as compact CURIEs, for the target picker.
+	const classes = useSelect(QUERY_CLASS_LIST)
+	const classOptions = useMemo(() => {
+		const iris: { iri: string; label?: string }[] = []
+		const seen = new Set<string>()
+		for (const b of classes.data?.results.bindings ?? []) {
+			const cls = b.cls?.value
+			if (!cls || seen.has(cls)) continue
+			seen.add(cls)
+			iris.push({ iri: cls, label: b.label?.value })
+		}
+		// Make sure these namespaces have a prefix, so options can show `prefix:Local` (and the value
+		// the user picks still expands back to the full IRI on save).
+		registerNamespacePrefixes(iris.map((x) => namespaceOf(x.iri)))
+		// value = `prefix:Local` (compact, typeable); label adds the rdfs:label to keep the list readable.
+		return iris.map(({ iri, label }) => {
+			const value = shorten(iri)
+			return { value, label: label ? `${value} — ${label}` : value }
+		})
+	}, [classes.data])
+
 	const add = async () => {
 		try {
 			await update.mutateAsync(buildInsertRelation(iri, expand(predicate), expand(target)))
@@ -72,15 +115,27 @@ function AddRelation({ iri }: { iri: string }) {
 	return (
 		<div className="flex gap-1">
 			<Input
-				placeholder="predicate (IRI or prefix:name)"
+				list="rel-predicates"
+				placeholder="predicate (pick or type)"
 				value={predicate}
 				onChange={(e) => setPredicate(e.target.value)}
 			/>
+			<datalist id="rel-predicates">
+				{COMMON_PREDICATES.map((p) => (
+					<option key={p} value={p} />
+				))}
+			</datalist>
 			<Input
-				placeholder="target (IRI or prefix:name)"
+				list="rel-targets"
+				placeholder="target class (pick or type)"
 				value={target}
 				onChange={(e) => setTarget(e.target.value)}
 			/>
+			<datalist id="rel-targets">
+				{classOptions.map((o) => (
+					<option key={o.value} value={o.value} label={o.label} />
+				))}
+			</datalist>
 			<Button
 				variant="outline"
 				size="icon"
@@ -104,6 +159,18 @@ export function RelationEditor({
 	incoming: EntityField[]
 }) {
 	const select = useSelectionStore((s) => s.select)
+	// Group incoming references by the reference type (predicate: domain, range, …), then sort the
+	// referencing entities alphabetically within each group.
+	const sortedIncoming = useMemo(
+		() =>
+			[...incoming].sort((a, b) => {
+				const byType = (a.predicateLabel || a.predicate).localeCompare(
+					b.predicateLabel || b.predicate,
+				)
+				return byType !== 0 ? byType : localName(a.value).localeCompare(localName(b.value))
+			}),
+		[incoming],
+	)
 	return (
 		<>
 			<section className="flex flex-col gap-2">
@@ -120,7 +187,7 @@ export function RelationEditor({
 					<h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
 						Referenced by ({incoming.length})
 					</h3>
-					{incoming.slice(0, 50).map((f) => (
+					{sortedIncoming.slice(0, 50).map((f) => (
 						<div key={`${f.predicate}-${f.value}`} className="flex items-center gap-1 text-xs">
 							<button
 								type="button"
