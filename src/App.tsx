@@ -1,10 +1,12 @@
-import { Database, MessageSquare, Network, Settings, SquarePen } from 'lucide-react'
+import { Database, MessageSquare, Network, Settings, SquarePen, Terminal } from 'lucide-react'
 import { useState } from 'react'
 import { ChatPanel } from './components/chat/ChatPanel'
 import { EntityPanel } from './components/editor/EntityPanel'
+import { NewEntityButton } from './components/editor/NewEntityDialog'
 import { GraphCanvas } from './components/graph/GraphCanvas'
 import { UploadPanel } from './components/ingest/UploadPanel'
 import { CollapsiblePanel } from './components/layout/CollapsiblePanel'
+import { QueryPanel } from './components/query/QueryPanel'
 import { SettingsDialog } from './components/settings/SettingsDialog'
 import { ViewBuilder } from './components/views/ViewBuilder'
 import { useHealth } from './lib/api/hooks'
@@ -19,6 +21,7 @@ export function App() {
 	const [settingsOpen, setSettingsOpen] = useState(false)
 	const [editorCollapsed, setEditorCollapsed] = useState(false)
 	const [chatCollapsed, setChatCollapsed] = useState(true)
+	const [queryCollapsed, setQueryCollapsed] = useState(true)
 	const health = useHealth()
 	const f = health.data?.fuseki
 
@@ -63,6 +66,7 @@ export function App() {
 			<main className="flex min-h-0 flex-1 overflow-hidden">
 				<aside className="flex w-[300px] shrink-0 flex-col gap-3 overflow-y-auto overflow-x-hidden border-r p-3">
 					<UploadPanel />
+					<NewEntityButton />
 					<ViewBuilder />
 				</aside>
 				<section className="min-h-0 min-w-0 flex-1 bg-[var(--color-surface)]">
@@ -75,6 +79,15 @@ export function App() {
 					onToggle={() => setEditorCollapsed((v) => !v)}
 				>
 					<EntityPanel />
+				</CollapsiblePanel>
+				<CollapsiblePanel
+					title="Query"
+					icon={<Terminal className="size-4" />}
+					collapsed={queryCollapsed}
+					onToggle={() => setQueryCollapsed((v) => !v)}
+					width="w-[420px]"
+				>
+					<QueryPanel />
 				</CollapsiblePanel>
 				<CollapsiblePanel
 					title="Chat"

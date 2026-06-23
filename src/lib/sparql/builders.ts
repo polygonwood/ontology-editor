@@ -1,3 +1,4 @@
+import { META_TYPES } from '@/lib/rdf/profile'
 import type { OntologyView } from '@/types/ontology'
 
 /** Wrap an IRI as `<iri>`, rejecting characters that would break out of the literal. */
@@ -91,7 +92,33 @@ export function buildViewConstruct(view: OntologyView): string {
 		].join('\n')
 	}
 
-	return ['CONSTRUCT { ?s ?p ?o }', 'WHERE {', `  ${inner}`, '  ?s ?p ?o .', '}'].join('\n')
+	// Also fetch the label of each object/endpoint node, so a related node renders by its
+	// rdfs:label / skos:prefLabel instead of its IRI (subjects already carry their own labels).
+	const L1 = '<http://www.w3.org/2000/01/rdf-schema#label>'
+	const L2 = '<http://www.w3.org/2004/02/skos/core#prefLabel>'
+	return [
+		`CONSTRUCT { ?s ?p ?o . ?o ${L1} ?__ol . ?o ${L2} ?__op }`,
+		'WHERE {',
+		`  ${inner}`,
+		'  ?s ?p ?o .',
+		`  OPTIONAL { ?o ${L1} ?__ol }`,
+		`  OPTIONAL { ?o ${L2} ?__op }`,
+		'}',
+	].join('\n')
+}
+
+/**
+ * Class-level aggregation: how often instances of one class relate to instances of another, by
+ * predicate. Powers the "overview" of a large A-Box (one node per class, edges = relation volume).
+ */
+export function buildAggregateQuery(): string {
+	const meta = META_TYPES.map(iri).join(', ')
+	const TYPE = '<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>'
+	return `SELECT ?sc ?p ?tc (COUNT(*) AS ?n) WHERE {
+  ?s ?p ?o . FILTER(isIRI(?o) && ?p != ${TYPE})
+  ?s ${TYPE} ?sc . FILTER(?sc NOT IN (${meta}))
+  ?o ${TYPE} ?tc . FILTER(?tc NOT IN (${meta}))
+} GROUP BY ?sc ?p ?tc ORDER BY DESC(?n) LIMIT 500`
 }
 
 /** All classes that have at least one instance, with a label and instance count. */
@@ -102,17 +129,45 @@ WHERE {
 }
 GROUP BY ?cls ORDER BY DESC(?count) LIMIT 500`
 
+/**
+ * Look up rdfs:label / skos:prefLabel for specific IRIs across the default graph AND all named graphs.
+ * Used to backfill labels for nodes whose label lives in a different graph than their edges (so a
+ * scoped view can still show the human label). Run unscoped.
+ */
+export function buildLabelLookup(iris: string[]): string {
+	const values = iris.map(iri).join(' ')
+	const L = '<http://www.w3.org/2000/01/rdf-schema#label>'
+	const P = '<http://www.w3.org/2004/02/skos/core#prefLabel>'
+	return `SELECT ?s ?label WHERE {
+  VALUES ?s { ${values} }
+  { { ?s ${L} ?label } UNION { ?s ${P} ?label } }
+  UNION { GRAPH ?g { { ?s ${L} ?label } UNION { ?s ${P} ?label } } }
+} LIMIT 5000`
+}
+
 /** All predicates in use, with usage count. */
 export const QUERY_PREDICATES = `SELECT ?p (COUNT(*) AS ?count)
 WHERE { ?s ?p ?o }
 GROUP BY ?p ORDER BY DESC(?count) LIMIT 500`
 
-/** Distinct subject namespaces (for the prefix filter); blank-node subjects excluded. */
-export const QUERY_NAMESPACES = `SELECT DISTINCT ?ns WHERE {
+/**
+ * Named classes in the dataset, for the relation-target picker: explicit owl:Class / rdfs:Class
+ * definitions (T-Box) plus any type actually used by instances (A-Box), minus vocabulary meta-classes.
+ */
+export const QUERY_CLASS_LIST = `SELECT DISTINCT ?cls (SAMPLE(?l) AS ?label) WHERE {
+  { ?cls a <http://www.w3.org/2002/07/owl#Class> }
+  UNION { ?cls a <http://www.w3.org/2000/01/rdf-schema#Class> }
+  UNION { [] a ?cls }
+  FILTER(isIRI(?cls) && ?cls NOT IN (${META_TYPES.map(iri).join(', ')}))
+  OPTIONAL { ?cls <http://www.w3.org/2000/01/rdf-schema#label> ?l }
+} GROUP BY ?cls ORDER BY ?cls LIMIT 1000`
+
+/** Subject namespaces in the current dataset, most-used first (for the prefix filter + IRI picker). */
+export const QUERY_NAMESPACES = `SELECT ?ns (COUNT(*) AS ?count) WHERE {
   ?s ?p ?o .
   FILTER(!isBlank(?s))
   BIND(REPLACE(STR(?s), "(#|/)[^#/]*$", "$1") AS ?ns)
-} LIMIT 500`
+} GROUP BY ?ns ORDER BY DESC(?count) LIMIT 500`
 
 /**
  * Which classes use a given property, via four signals:
@@ -239,6 +294,16 @@ export function buildDeleteRelation(subject: string, predicate: string, object: 
 	return `DELETE DATA { ${iri(subject)} ${iri(predicate)} ${iri(object)} . }`
 }
 
+/**
+ * Remove an entity entirely: every triple where it is the subject AND every reference to it.
+ * Uses the DELETE…WHERE *Modify* form (one operation) so it stays valid when the server scopes it to
+ * a named graph with `WITH <graph>` — the `DELETE WHERE { }` shortcut does not allow `WITH`.
+ */
+export function buildDeleteEntity(entity: string): string {
+	const e = iri(entity)
+	return `DELETE { ${e} ?p ?o . ?__s ?__q ${e} } WHERE { { ${e} ?p ?o } UNION { ?__s ?__q ${e} } }`
+}
+
 /** Replace a literal value for (subject, predicate): delete the old, insert the new. */
 export function buildReplaceLiteral(
 	subject: string,
@@ -255,11 +320,36 @@ INSERT { ${s} ${p} ${literal(newValue, datatype, lang)} }
 WHERE  { ${s} ${p} ${literal(oldValue, datatype, lang)} }`
 }
 
-/** Create a new entity with rdf:type and rdfs:label. */
-export function buildCreateEntity(entity: string, type: string, label: string): string {
+/** rdf:type values that are properties (vs classes) — picks subPropertyOf over subClassOf for a parent. */
+const PROPERTY_TYPES = new Set([
+	'http://www.w3.org/2002/07/owl#ObjectProperty',
+	'http://www.w3.org/2002/07/owl#DatatypeProperty',
+	'http://www.w3.org/2002/07/owl#AnnotationProperty',
+	'http://www.w3.org/1999/02/22-rdf-syntax-ns#Property',
+])
+
+/**
+ * Create a new T-Box entity (class or property) with rdf:type + rdfs:label, and optionally an
+ * rdfs:comment and a parent (rdfs:subClassOf for classes, rdfs:subPropertyOf for properties).
+ * Emitted as a single `INSERT DATA` so the server can scope it to the active named graph.
+ */
+export function buildCreateEntity(
+	entity: string,
+	type: string,
+	label: string,
+	opts: { comment?: string; parent?: string } = {},
+): string {
 	const e = iri(entity)
-	return `INSERT DATA {
-  ${e} <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> ${iri(type)} ;
-       <http://www.w3.org/2000/01/rdf-schema#label> ${str(label)} .
-}`
+	const TYPE = '<http://www.w3.org/1999/02/22-rdf-syntax-ns#type>'
+	const rdfs = (t: string) => `<http://www.w3.org/2000/01/rdf-schema#${t}>`
+	const po = [`${TYPE} ${iri(type)}`, `${rdfs('label')} ${str(label)}`]
+	const comment = opts.comment?.trim()
+	if (comment) po.push(`${rdfs('comment')} ${str(comment)}`)
+	const parent = opts.parent?.trim()
+	if (parent) {
+		po.push(
+			`${PROPERTY_TYPES.has(type) ? rdfs('subPropertyOf') : rdfs('subClassOf')} ${iri(parent)}`,
+		)
+	}
+	return `INSERT DATA {\n  ${e} ${po.join(' ;\n       ')} .\n}`
 }

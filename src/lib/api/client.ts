@@ -1,3 +1,4 @@
+import type { DatasetProfile } from '@/lib/rdf/profile'
 import type { ShaclResult, SparqlSelectResult } from '@/types/ontology'
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -60,7 +61,8 @@ export const api = {
 			fuseki: { url: string; dataset: string; graph: string; configured: boolean }
 			chat: { configured: boolean; model: string }
 		}>('/health'),
-	select: (query: string) => post<SparqlSelectResult>('/sparql/select', { query }),
+	select: (query: string, scoped = true) =>
+		post<SparqlSelectResult>('/sparql/select', { query, scoped }),
 	construct: (query: string) => post<{ ntriples: string }>('/sparql/construct', { query }),
 	update: (update: string) => post<{ ok: true }>('/sparql/update', { update }),
 	upload: (body: { name: string; turtle: string; replace?: boolean; isShapes?: boolean }) =>
@@ -77,6 +79,8 @@ export const api = {
 		),
 	validate: (focusNode?: string) =>
 		post<{ results: ShaclResult[]; hasShapes: boolean }>('/validate', { focusNode }),
+	profile: () => get<DatasetProfile>('/profile'),
 	getSettings: () => get<SettingsResponse>('/settings'),
+	listServerDatasets: () => get<{ datasets: string[] }>('/settings/datasets'),
 	saveSettings: (body: SettingsUpdate) => put<SettingsResponse>('/settings', body),
 }

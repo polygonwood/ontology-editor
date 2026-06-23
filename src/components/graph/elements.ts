@@ -1,6 +1,9 @@
 import type { ElementDefinition } from 'cytoscape'
 import { colorFor, localName, namespaceOf, prefixOf, shorten } from '@/lib/rdf/prefixes'
+import { META_TYPES } from '@/lib/rdf/profile'
 import type { GraphTriple } from '@/types/ontology'
+
+const META_SET = new Set<string>(META_TYPES)
 
 const RDF_TYPE = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'
 const RDFS_LABEL = 'http://www.w3.org/2000/01/rdf-schema#label'
@@ -17,6 +20,11 @@ type CyElement = ElementDefinition
 export interface BuildOptions {
 	/** Render raw (non-list) blank nodes. union/intersection lists are always collapsed. */
 	showBlankNodes?: boolean
+	/**
+	 * De-clutter a T-Box: drop rdf:type edges and the OWL meta-class nodes (owl:Class,
+	 * owl:ObjectProperty, …). The type is still recorded on the subject so its coloring is unchanged.
+	 */
+	hideSchema?: boolean
 }
 
 /**
@@ -28,7 +36,7 @@ export interface BuildOptions {
  * - rdf:type colors the node; rdfs:label / skos:prefLabel become the node label.
  */
 export function buildElements(triples: GraphTriple[], opts: BuildOptions = {}): CyElement[] {
-	const { showBlankNodes = false } = opts
+	const { showBlankNodes = false, hideSchema = false } = opts
 
 	// Index triples by subject for list traversal.
 	const bySubject = new Map<string, GraphTriple[]>()
@@ -117,18 +125,25 @@ export function buildElements(triples: GraphTriple[], opts: BuildOptions = {}): 
 		}
 		if (hidden(t.object, t.objectBlank)) continue
 
-		if (t.predicate === RDF_TYPE && !nodes.get(t.subject)?.types.includes(t.object)) {
-			subj.types.push(t.object)
+		if (t.predicate === RDF_TYPE) {
+			if (!subj.types.includes(t.object)) subj.types.push(t.object)
+			// keep the type for coloring, but drop the (obvious) rdf:type edge + meta-class node
+			if (hideSchema) continue
 		}
+		// drop edges pointing at OWL meta-classes (owl:Class, owl:ObjectProperty, …)
+		if (hideSchema && META_SET.has(t.object)) continue
 		ensureNode(t.object)
 		addEdge(t.subject, t.predicate, t.object, false)
 	}
 
 	// Color by the node's own class (owl:Class vs owl:ObjectProperty vs …), falling back to namespace.
+	// `labeled` records whether a real rdfs:label/skos:prefLabel was found (vs the local-name fallback),
+	// so the caller can backfill labels that live in a different graph than the node's edges.
 	const nodeEls: CyElement[] = [...nodes.entries()].map(([iri, n]) => ({
 		data: {
 			id: iri,
 			label: n.label ?? localName(iri),
+			labeled: Boolean(n.label),
 			iri,
 			prefix: prefixOf(iri),
 			types: n.types,
@@ -138,4 +153,56 @@ export function buildElements(triples: GraphTriple[], opts: BuildOptions = {}): 
 	}))
 
 	return [...nodeEls, ...edges]
+}
+
+/** A class-to-class relationship aggregated across instances. */
+export interface AggEdge {
+	sourceClass: string
+	predicate: string
+	targetClass: string
+	count: number
+}
+
+/**
+ * Build a class-level overview: one node per class (sized by instance count, colored per class),
+ * one edge per (sourceClass, predicate, targetClass) sized by how many instance relations it covers.
+ */
+export function buildAggregateElements(
+	edges: AggEdge[],
+	classCounts: { iri: string; label?: string; instances: number }[],
+): CyElement[] {
+	const counts = new Map(classCounts.map((c) => [c.iri, c]))
+	const nodeIds = new Set<string>(classCounts.map((c) => c.iri))
+	for (const e of edges) {
+		nodeIds.add(e.sourceClass)
+		nodeIds.add(e.targetClass)
+	}
+	const nodeEls: CyElement[] = [...nodeIds].map((iri) => {
+		const c = counts.get(iri)
+		const instances = c?.instances ?? 0
+		const name = c?.label ?? localName(iri)
+		return {
+			data: {
+				id: iri,
+				iri,
+				agg: true,
+				instances,
+				label: instances ? `${name} (${instances})` : name,
+				color: colorFor(iri),
+				size: Math.min(90, 18 + Math.sqrt(instances) * 3),
+			},
+		}
+	})
+	const edgeEls: CyElement[] = edges.map((e) => ({
+		data: {
+			id: `${e.sourceClass}|${e.predicate}|${e.targetClass}`,
+			source: e.sourceClass,
+			target: e.targetClass,
+			predicate: e.predicate,
+			label: `${shorten(e.predicate)} ·${e.count}`,
+			weight: e.count,
+			agg: true,
+		},
+	}))
+	return [...nodeEls, ...edgeEls]
 }

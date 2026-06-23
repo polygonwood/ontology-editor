@@ -42,6 +42,77 @@ export function mergePrefixes(incoming: PrefixMap): void {
 }
 
 /**
+ * Drop everything learned from uploads, back to the curated defaults. Call on a connection/dataset
+ * switch so a previous dataset's prefixes don't leak into labels, coloring, or the IRI picker.
+ */
+export function resetPrefixes(): void {
+	mutablePrefixes = { ...DEFAULT_PREFIXES }
+}
+
+// Path/host tokens too generic to make a useful prefix on their own.
+const GENERIC_NS_TOKENS = new Set([
+	'ontology',
+	'ontologies',
+	'vocab',
+	'vocabulary',
+	'schema',
+	'schemas',
+	'ns',
+	'core',
+	'def',
+	'terms',
+	'resource',
+	'resources',
+	'rdf',
+	'graph',
+	'www',
+])
+
+/** Derive a short, readable prefix label from a namespace IRI (e.g. http://tamtam.to/ontology# → tamtam). */
+function derivePrefix(ns: string): string {
+	const body = ns.replace(/^https?:\/\//, '').replace(/[#/]+$/, '')
+	const parts = body.split(/[#/]/).filter(Boolean)
+	let cand = ''
+	for (let i = parts.length - 1; i >= 0; i--) {
+		if (!GENERIC_NS_TOKENS.has(parts[i].toLowerCase())) {
+			cand = parts[i]
+			break
+		}
+	}
+	if (!cand) cand = parts[0] ?? 'ns'
+	cand = cand
+		.split('.')[0]
+		.toLowerCase()
+		.replace(/[^a-z0-9]/g, '')
+	if (!cand) cand = 'ns'
+	return /^[0-9]/.test(cand) ? `n${cand}` : cand
+}
+
+/**
+ * Ensure every given namespace has a prefix in the live map, generating compact ones for any that
+ * don't (so IRIs from a dataset without stored @prefix declarations still render as `prefix:Local`
+ * and round-trip through `expand`). Idempotent.
+ */
+export function registerNamespacePrefixes(namespaces: string[]): void {
+	const next = { ...mutablePrefixes }
+	const taken = new Set(Object.keys(next))
+	const known = new Set(Object.values(next))
+	let changed = false
+	for (const ns of namespaces) {
+		if (!ns || known.has(ns)) continue
+		const base = derivePrefix(ns)
+		let pfx = base
+		let i = 2
+		while (taken.has(pfx)) pfx = `${base}${i++}`
+		next[pfx] = ns
+		taken.add(pfx)
+		known.add(ns)
+		changed = true
+	}
+	if (changed) mutablePrefixes = next
+}
+
+/**
  * Expand a CURIE (`prefix:local`) to a full IRI using the live prefix map.
  * Full IRIs (http/https/urn/…) and unknown prefixes are returned unchanged, so it's safe to
  * run on any user-entered predicate/IRI. Prevents `rdfs:label` being stored as a bogus `<rdfs:label>`.

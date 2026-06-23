@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { type FusekiConfig, getConfig, getDefaults, resetConfig, setConfig } from '../lib/config'
-import { ensureDataset, sparqlSelect } from '../lib/fuseki'
+import { ensureDataset, listDatasetNames, sparqlSelect } from '../lib/fuseki'
 
 export const settingsRoutes = new Hono()
 
@@ -49,6 +49,15 @@ settingsRoutes.get('/', async (c) => {
 		defaults: sanitize(getDefaults()),
 		status: await probe(),
 	})
+})
+
+/** Existing dataset names on the server, for the Settings picker. Empty (not an error) if unreachable. */
+settingsRoutes.get('/datasets', async (c) => {
+	try {
+		return c.json({ datasets: await listDatasetNames() })
+	} catch {
+		return c.json({ datasets: [] })
+	}
 })
 
 settingsRoutes.put('/', async (c) => {

@@ -1,11 +1,12 @@
-import type cytoscape from 'cytoscape'
+import cytoscape from 'cytoscape'
 import { Loader2, Network } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
-import CytoscapeComponent from 'react-cytoscapejs'
-import { useViewGraph } from '@/lib/api/hooks'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useAggregate, useNodeLabels, useProfile, useViewGraph } from '@/lib/api/hooks'
+import { shouldAutoRender } from '@/lib/view-policy'
+import { effectiveMode, useModeStore } from '@/stores/mode-store'
 import { useSelectionStore } from '@/stores/selection-store'
 import { useViewStore } from '@/stores/view-store'
-import { buildElements } from './elements'
+import { buildAggregateElements, buildElements } from './elements'
 import { registerCytoscape } from './register'
 import { cyStylesheet, layoutOptions } from './styles'
 
@@ -16,22 +17,59 @@ export function GraphCanvas() {
 	const layout = useViewStore((s) => s.layout)
 	const spacing = useViewStore((s) => s.spacing)
 	const showBlankNodes = useViewStore((s) => s.showBlankNodes)
+	const hideSchema = useViewStore((s) => s.hideSchema)
+	const webgl = useViewStore((s) => s.webgl)
+	const aggregate = useViewStore((s) => s.aggregate)
 	const select = useSelectionStore((s) => s.select)
 	const selected = useSelectionStore((s) => s.selected)
 	const focus = useSelectionStore((s) => s.focus)
+
+	const containerRef = useRef<HTMLDivElement | null>(null)
 	const cyRef = useRef<cytoscape.Core | null>(null)
+	const [cyGen, setCyGen] = useState(0)
 
-	const { data: triples, isFetching, error } = useViewGraph(view)
-	const allElements = useMemo(
-		() => (triples ? buildElements(triples, { showBlankNodes }) : []),
-		[triples, showBlankNodes],
+	const profile = useProfile()
+	const override = useModeStore((s) => s.override)
+	const mode = effectiveMode(profile.data?.mode, override)
+	// Aggregation only applies when there is A-Box data; ignore a stale toggle on a pure T-Box.
+	const aggregating = aggregate && (profile.data?.instanceCount ?? 0) > 0
+	const tooLarge =
+		!aggregating &&
+		!profile.isLoading &&
+		!shouldAutoRender(mode, profile.data?.instanceCount ?? 0, view)
+	const gated = profile.isLoading || tooLarge
+
+	const graphQuery = useViewGraph(view, !aggregating && !gated)
+	const aggQuery = useAggregate(aggregating && !profile.isLoading)
+
+	const baseElements = useMemo(
+		() => (graphQuery.data ? buildElements(graphQuery.data, { showBlankNodes, hideSchema }) : []),
+		[graphQuery.data, showBlankNodes, hideSchema],
 	)
-
-	// Focus (ego) view: when enabled and a node is selected, keep only that node, its 1-hop
-	// neighbours, and the edges between them. Computed in-memory from the loaded subgraph.
-	const elements = useMemo(() => {
-		if (!focus || !selected) return allElements
-		const keptEdges = allElements.filter(
+	// Nodes that rendered with only their local name — their rdfs:label may live in another graph.
+	const unlabeled = useMemo(
+		() =>
+			baseElements
+				.filter((el) => !el.data.source && el.data.labeled === false)
+				.map((el) => String(el.data.id))
+				.filter((id) => /^(https?|urn):/.test(id)),
+		[baseElements],
+	)
+	const nodeLabels = useNodeLabels(aggregating ? [] : unlabeled)
+	// Patch in any labels found elsewhere in the dataset.
+	const instanceElements = useMemo(() => {
+		const m = nodeLabels.data
+		if (!m || Object.keys(m).length === 0) return baseElements
+		return baseElements.map((el) =>
+			!el.data.source && m[el.data.id as string]
+				? { ...el, data: { ...el.data, label: m[el.data.id as string] } }
+				: el,
+		)
+	}, [baseElements, nodeLabels.data])
+	// Focus (ego) view: keep the selected node, its 1-hop neighbours, and the edges between them.
+	const focused = useMemo(() => {
+		if (!focus || !selected) return instanceElements
+		const keptEdges = instanceElements.filter(
 			(el) => el.data.source && (el.data.source === selected || el.data.target === selected),
 		)
 		const keep = new Set<string>([selected])
@@ -39,11 +77,21 @@ export function GraphCanvas() {
 			keep.add(e.data.source as string)
 			keep.add(e.data.target as string)
 		}
-		const keptNodes = allElements.filter((el) => !el.data.source && keep.has(el.data.id as string))
+		const keptNodes = instanceElements.filter(
+			(el) => !el.data.source && keep.has(el.data.id as string),
+		)
 		return [...keptNodes, ...keptEdges]
-	}, [allElements, focus, selected])
+	}, [instanceElements, focus, selected])
 
-	// Legend: distinct node kinds (rdf:type) → color, from the currently displayed nodes.
+	const elements = useMemo(
+		() =>
+			aggregating
+				? buildAggregateElements(aggQuery.data ?? [], profile.data?.classes ?? [])
+				: focused,
+		[aggregating, aggQuery.data, profile.data, focused],
+	)
+
+	// Legend: distinct node kinds (rdf:type) → color (instance view only).
 	const legend = useMemo(() => {
 		const m = new Map<string, string>()
 		for (const el of elements) {
@@ -53,16 +101,45 @@ export function GraphCanvas() {
 		return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]))
 	}, [elements])
 
-	// Re-run layout when the displayed elements, layout, or spacing change.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: layout re-run keyed on elements + layout + spacing
+	const isFetching = aggregating ? aggQuery.isFetching : graphQuery.isFetching
+	const error = aggregating ? aggQuery.error : graphQuery.error
+
+	// (Re)create the Cytoscape instance — only on mount and when the WebGL flag toggles (the renderer
+	// is fixed at construction). Tap handlers read the stable zustand action.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-init only on webgl change
+	useEffect(() => {
+		if (!containerRef.current) return
+		const cy = cytoscape({
+			container: containerRef.current,
+			style: cyStylesheet,
+			wheelSensitivity: 1,
+			...(webgl ? { renderer: { name: 'canvas', webgl: true } as never } : {}),
+		})
+		cyRef.current = cy
+		cy.on('tap', 'node', (e) => select(e.target.id()))
+		cy.on('tap', (e) => {
+			if (e.target === cy) select(null)
+		})
+		if (import.meta.env.DEV) (window as unknown as { __cy?: cytoscape.Core }).__cy = cy
+		setCyGen((g) => g + 1)
+		return () => {
+			cy.destroy()
+			cyRef.current = null
+		}
+	}, [webgl])
+
+	// Sync elements + layout into the live instance (also runs right after a (re)create via cyGen).
 	useEffect(() => {
 		const cy = cyRef.current
-		if (!cy || elements.length === 0) return
-		cy.layout(layoutOptions(layout, spacing)).run()
-	}, [elements, layout, spacing])
+		if (!cy) return
+		cy.batch(() => {
+			cy.elements().remove()
+			if (elements.length) cy.add(elements)
+		})
+		if (elements.length) cy.layout(layoutOptions(layout, spacing)).run()
+	}, [elements, layout, spacing, cyGen])
 
-	// Reflect external selection onto the graph, and reveal the node if it's off-screen
-	// (e.g. selected from the editor's relation/usage links) without jumping for visible clicks.
+	// Reflect external selection; reveal an off-screen node (e.g. selected from the editor).
 	useEffect(() => {
 		const cy = cyRef.current
 		if (!cy) return
@@ -73,24 +150,35 @@ export function GraphCanvas() {
 		node.select()
 		const rp = node.renderedPosition()
 		const margin = 24
-		const offscreen =
-			rp.x < margin || rp.y < margin || rp.x > cy.width() - margin || rp.y > cy.height() - margin
-		if (offscreen) cy.animate({ center: { eles: node } }, { duration: 300 })
+		if (
+			rp.x < margin ||
+			rp.y < margin ||
+			rp.x > cy.width() - margin ||
+			rp.y > cy.height() - margin
+		) {
+			cy.animate({ center: { eles: node } }, { duration: 300 })
+		}
 	}, [selected])
 
-	const onCy = (cy: cytoscape.Core) => {
-		if (cyRef.current === cy) return
-		cyRef.current = cy
-		cy.on('tap', 'node', (e) => select(e.target.id()))
-		cy.on('tap', (e) => {
-			if (e.target === cy) select(null)
-		})
-		// Dev-only hook so automated checks can locate nodes on the canvas.
-		if (import.meta.env.DEV) (window as unknown as { __cy?: cytoscape.Core }).__cy = cy
-	}
+	const overlay = profile.isLoading
+		? { title: 'analyzing dataset…', sub: '', spin: true }
+		: tooLarge
+			? {
+					title: `Large dataset (${(profile.data?.instanceCount ?? 0).toLocaleString()} instances)`,
+					sub: 'Pick a class, label search, or relation to render a slice — or use Aggregate for a class-level overview.',
+					spin: false,
+				}
+			: !isFetching && elements.length === 0
+				? {
+						title: 'No triples match this view.',
+						sub: 'Upload a .ttl, relax the filters, or switch graph.',
+						spin: false,
+					}
+				: null
 
 	return (
 		<div className="relative h-full w-full">
+			<div ref={containerRef} className="h-full w-full" />
 			{isFetching && (
 				<div className="absolute left-3 top-3 z-10 flex items-center gap-1.5 rounded-md bg-[var(--color-surface-2)] px-2 py-1 text-xs text-[var(--color-muted)]">
 					<Loader2 className="size-3 animate-spin" /> loading…
@@ -101,23 +189,18 @@ export function GraphCanvas() {
 					{(error as Error).message}
 				</div>
 			)}
-			{!isFetching && elements.length === 0 ? (
-				<div className="flex h-full flex-col items-center justify-center gap-2 text-[var(--color-muted)]">
-					<Network className="size-8 opacity-40" />
-					<p className="text-sm">No triples match this view.</p>
-					<p className="text-xs">Upload a .ttl file or relax the filters.</p>
+			{overlay && (
+				<div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-[var(--color-muted)]">
+					{overlay.spin ? (
+						<Loader2 className="size-5 animate-spin opacity-60" />
+					) : (
+						<Network className="size-8 opacity-40" />
+					)}
+					<p className="text-sm">{overlay.title}</p>
+					{overlay.sub && <p className="text-xs">{overlay.sub}</p>}
 				</div>
-			) : (
-				<CytoscapeComponent
-					elements={elements}
-					stylesheet={cyStylesheet}
-					layout={layoutOptions(layout, spacing)}
-					cy={onCy}
-					style={{ width: '100%', height: '100%' }}
-					wheelSensitivity={1}
-				/>
 			)}
-			{legend.length > 0 && (
+			{!aggregating && legend.length > 0 && (
 				<div className="absolute bottom-3 left-3 z-10 flex max-w-[60%] flex-wrap gap-x-3 gap-y-1 rounded-md bg-[var(--color-surface-2)]/90 px-2 py-1.5 text-[11px]">
 					{legend.map(([label, color]) => (
 						<span key={label} className="flex items-center gap-1 text-[var(--color-muted)]">

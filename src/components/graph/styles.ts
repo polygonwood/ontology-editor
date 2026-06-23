@@ -63,6 +63,21 @@ export const cyStylesheet: cytoscape.StylesheetStyle[] = [
 		selector: '.faded',
 		style: { opacity: 0.12 },
 	},
+	{
+		// class-level aggregation: nodes sized by instance count, edges weighted by relation volume
+		selector: 'node[?agg]',
+		style: { width: 'data(size)', height: 'data(size)', 'font-size': 10 },
+	},
+	{
+		selector: 'edge[?agg]',
+		style: {
+			'line-style': 'solid',
+			'line-color': '#5a6478',
+			'line-opacity': 0.55,
+			'target-arrow-color': '#5a6478',
+			width: 'mapData(weight, 1, 500, 1, 9)',
+		},
+	},
 ]
 
 /**

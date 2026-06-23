@@ -6,6 +6,7 @@ import { env } from './lib/env'
 import { chatRoutes } from './routes/chat'
 import { datasetRoutes } from './routes/datasets'
 import { exportRoutes } from './routes/export'
+import { profileRoutes } from './routes/profile'
 import { settingsRoutes } from './routes/settings'
 import { sparqlRoutes } from './routes/sparql'
 import { uploadRoutes } from './routes/upload'
@@ -34,6 +35,7 @@ api.route('/sparql', sparqlRoutes)
 api.route('/upload', uploadRoutes)
 api.route('/datasets', datasetRoutes)
 api.route('/export', exportRoutes)
+api.route('/profile', profileRoutes)
 api.route('/validate', validateRoutes)
 api.route('/chat', chatRoutes)
 api.route('/settings', settingsRoutes)

@@ -1,7 +1,10 @@
-import { MousePointerClick } from 'lucide-react'
-import { useEntity, usePropertyUsage, useValidation } from '@/lib/api/hooks'
+import { MousePointerClick, Trash2 } from 'lucide-react'
+import { toast } from 'sonner'
+import { useEntity, usePropertyUsage, useUpdate, useValidation } from '@/lib/api/hooks'
 import { localName, shorten } from '@/lib/rdf/prefixes'
+import { buildDeleteEntity } from '@/lib/sparql/builders'
 import { useSelectionStore } from '@/stores/selection-store'
+import { Button } from '../ui/button'
 import { PropertyEditor } from './PropertyEditor'
 import { RelationEditor } from './RelationEditor'
 import { ShaclBadges } from './ShaclBadges'
@@ -12,6 +15,22 @@ export function EntityPanel() {
 	const { data: entity, isLoading, error } = useEntity(selected)
 	const validation = useValidation(selected)
 	const usage = usePropertyUsage(selected)
+	const update = useUpdate()
+
+	const deleteEntity = async () => {
+		if (!entity) return
+		if (
+			!confirm(`Delete ${entity.label} and all triples that reference it? This cannot be undone.`)
+		)
+			return
+		try {
+			await update.mutateAsync(buildDeleteEntity(entity.iri))
+			toast.success(`Deleted ${entity.label}`)
+			select(null)
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Delete failed')
+		}
+	}
 
 	if (!selected) {
 		return (
@@ -29,7 +48,19 @@ export function EntityPanel() {
 	return (
 		<div className="flex flex-col gap-3">
 			<div className="flex flex-col gap-1">
-				<h2 className="break-words font-semibold">{entity.label}</h2>
+				<div className="flex items-start justify-between gap-2">
+					<h2 className="break-words font-semibold">{entity.label}</h2>
+					<Button
+						variant="ghost"
+						size="icon"
+						title="Delete this entity (and references to it)"
+						disabled={update.isPending}
+						onClick={deleteEntity}
+						className="shrink-0 hover:text-[var(--color-danger)]"
+					>
+						<Trash2 className="size-4" />
+					</Button>
+				</div>
 				<span className="break-all text-[11px] text-[var(--color-muted)]">{entity.iri}</span>
 				{entity.types.length > 0 && (
 					<div className="flex flex-wrap gap-1">

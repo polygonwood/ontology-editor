@@ -36,6 +36,18 @@ export async function datasetExists(): Promise<boolean> {
 	return names.includes(`/${ds}`) || names.includes(ds)
 }
 
+/** All dataset names on the server (leading slash stripped), sorted. For the Settings picker. */
+export async function listDatasetNames(): Promise<string[]> {
+	assertConfigured()
+	const res = await fetch(adminUrl('datasets'), { headers: { Authorization: fusekiAuthHeader() } })
+	if (!res.ok) throw new FusekiError(`Listing datasets failed: ${await res.text()}`, res.status)
+	const body = (await res.json()) as { datasets?: { 'ds.name'?: string }[] }
+	return (body.datasets ?? [])
+		.map((d) => (d['ds.name'] ?? '').replace(/^\//, ''))
+		.filter(Boolean)
+		.sort((a, b) => a.localeCompare(b))
+}
+
 /** Create the configured dataset as TDB2 (requires admin privileges on the server). */
 export async function createDataset(): Promise<void> {
 	assertConfigured()
@@ -57,10 +69,17 @@ export async function ensureDataset(): Promise<boolean> {
 	return true
 }
 
-/** Run a SELECT/ASK query, returning SPARQL JSON results. */
-export async function sparqlSelect(query: string): Promise<SparqlSelectResult> {
+/**
+ * Run a SELECT/ASK query, returning SPARQL JSON results.
+ * `scoped` (default true) restricts reads to the configured named graph; pass `false` to query the
+ * whole dataset (e.g. to enumerate all named graphs for the picker).
+ */
+export async function sparqlSelect(
+	query: string,
+	{ scoped = true }: { scoped?: boolean } = {},
+): Promise<SparqlSelectResult> {
 	assertConfigured()
-	const res = await fetch(`${datasetEndpoint('sparql')}${readGraphParam()}`, {
+	const res = await fetch(`${datasetEndpoint('sparql')}${scoped ? readGraphParam() : ''}`, {
 		method: 'POST',
 		headers: {
 			Authorization: fusekiAuthHeader(),
